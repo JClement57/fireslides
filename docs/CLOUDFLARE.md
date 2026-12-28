@@ -71,6 +71,32 @@ npm run cloud -- reset-password someone@example.com
 
 Add the domain to the same Cloudflare account. Then open the `fireslides` Worker in the dashboard and add it as a custom domain under **Settings → Domains & Routes**. The old address keeps working, but people need to sign in again at the new one.
 
+## A second site, or someone else's account
+
+One folder can manage several separate sites. Each has its own accounts, songs and invite code. To add one called `family`:
+
+1. Sign in to its Cloudflare account under a name of its own. On the page that opens, choose that account:
+
+```bash
+npx wrangler auth create family
+```
+
+2. Make a file called `.env.family`. `CLOUD_DOMAIN` is optional, and must belong to a domain in that account:
+
+```
+CLOUD_PROFILE=family
+CLOUDFLARE_ACCOUNT_ID=the account's ID
+CLOUD_DOMAIN=songs.example.com
+```
+
+3. Put `SITE=family` before any of the commands above:
+
+```bash
+SITE=family npm run cloud -- deploy
+```
+
+In someone else's account you need the **Workers Admin** role for the first deployment, and **Workers Routes Write** for the domain.
+
 ## Limits of the free plan
 
 [Cloudflare's daily limits](https://developers.cloudflare.com/durable-objects/platform/pricing/) reset at midnight UTC. The app runs as a single instance, which stays within the running-time limit even if it is used all day. The others are 100,000 requests, 5 million database rows read and 100,000 rows written, far more than a worship night needs. If a limit is reached, the site stops until the reset, but songs already on people's devices still work.

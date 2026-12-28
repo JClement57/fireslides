@@ -7,6 +7,7 @@ import { GuitarMark } from './Logo.tsx';
 import { clearLibrary, openLibrary, pendingCount, sync, useAutoSync, useLibrary } from './library.ts';
 import { EditSongPage, JoinForm, Library, Loading, Login, NewSongPage, SetlistPage, Setlists, SongPage, useStartRoom, Welcome, type Me } from './pages.tsx';
 import { RoomPage } from './RoomPage.tsx';
+import { startTutorial, Tutorial } from './Tutorial.tsx';
 import { Dialog, DisplayControls, DisplayProvider, ToastProvider, useLoad, useToast, writeStore } from './ui.tsx';
 import './style.css';
 
@@ -30,10 +31,11 @@ function Nav({ me, refresh }: { me: NonNullable<Me>; refresh: () => Promise<void
   };
   const waiting = pending ? ` ${pending} change${pending > 1 ? 's' : ''} will upload when ` : '';
   return <>
-    <nav className="nav row"><Link href="/" className="brand" aria-label="Fireslides"><GuitarMark /></Link><Link href="/">Songs</Link><Link href="/setlists">Setlists</Link><span className="grow" />
+    <nav className="nav row"><Link href="/" className="brand" aria-label="Fireslides"><GuitarMark /></Link><Link href="/" data-tour="songs">Songs</Link><Link href="/setlists" data-tour="setlists">Setlists</Link><span className="grow" />
       <button onClick={() => setOpen(true)}>Menu</button>
       {open && <Dialog title={me.name} onClose={() => setOpen(false)}><div className="stack">
         <button className="primary" onClick={() => { setOpen(false); start(); }}>Open an empty room</button><JoinForm /><DisplayControls />
+        <button onClick={() => { setOpen(false); startTutorial(me.id); go('/'); }}>Replay tutorial</button>
         <button onClick={signOut}>Sign out</button>{status && <p className="muted">Fireslides {status.version}</p>}</div></Dialog>}
     </nav>
     {state === 'offline' && <p className="offline" role="status">You’re offline, but your songs still work.{waiting && `${waiting}you’re back online.`}</p>}
@@ -51,6 +53,7 @@ function App() {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const [inRoom] = useRoute('/room/:code');
+  const [signingIn] = useRoute('/login');
   const toast = useToast();
   useAutoSync();
   const refresh = useCallback(async () => {
@@ -73,13 +76,14 @@ function App() {
       {!me && <Route><Welcome /></Route>}
       {!ready && <Route><Loading /></Route>}
       <Route path="/"><Library /></Route>
-      <Route path="/songs/new"><NewSongPage /></Route>
+      <Route path="/songs/new"><NewSongPage user={me?.id ?? 0} /></Route>
       <Route path="/songs/:id/edit">{(p) => <EditSongPage key={p.id} id={p.id} />}</Route>
       <Route path="/songs/:id">{(p) => <SongPage key={p.id} id={p.id} />}</Route>
       <Route path="/setlists"><Setlists /></Route>
       <Route path="/setlists/:id">{(p) => <SetlistPage key={p.id} id={p.id} />}</Route>
       <Route><main className="page"><h1>Page not found</h1><Link href="/">Go to your songs</Link></main></Route>
     </Switch>
+    {me && ready && !inRoom && !signingIn && <Tutorial user={me.id} />}
   </>;
 }
 // Lets the app itself open without a connection. Browsers allow this only on https or localhost.

@@ -4,7 +4,7 @@ import { allSymbols, type Line, type Section, type Sheet } from './sheet.ts';
 export type Flag = { text: string; reason: string };
 export type ParseResult = {
   sheet: Sheet; title: string; artist: string; key: string | null; keyStated: boolean;
-  tempo: string; notes: string; flags: Flag[];
+  tempo: string; notes: string; credits: string; flags: Flag[];
 };
 type Token = { sym: string; col: number; type: 'chord' | 'mark' | 'other' };
 
@@ -159,11 +159,23 @@ export function detectNotation(text: string): Notation {
   return clearNumbers && numbers > letters ? 'numbers' : 'letters';
 }
 
+/** Copyright lines, song numbers and the like, as printed under licensed songs. */
+const CREDIT = /^(?:©|\(c\)\s|copyright\s*[:©\d(]|ccli\b|all rights reserved|for use solely with the songselect|note:\s*reproduction of this|(?:words|lyrics)(?: (?:and|&) music)? by\b)/i;
+/** Several details on one line, such as "Key - G | Tempo - 72 | Time - 4/4". */
+const details = (s: string): string[] | null => {
+  if (!/^(?:key|tempo|time)\b[^|•]*[|•]/i.test(s)) return null;
+  const parts = s.split(/\s*[|•]\s*/).filter(Boolean).map((p) => p.replace(/^(\w+)\s*[-–:]\s*/, '$1: '));
+  return parts.every((p) => /^(key|tempo|bpm|time|capo): \S/i.test(p)) ? parts : null;
+};
+export const isChordLine = (l: string) => (['letters', 'numbers'] as const).some((n) => chordLine(l, n) || bracketedChordLine(l, n));
+export const isHeadingLine = (l: string) => !!heading(l, 'letters');
+export const isMetaLine = (l: string) => CREDIT.test(l.trim()) || !!details(l.trim()) || /^(\{|(title|artist|by|key|tempo|bpm|capo|time)\s*[:=])/i.test(l.trim());
+
 export function parseSheet(input: string, forced?: Notation): ParseResult {
   const notation = forced ?? detectNotation(input);
   const lines = splitLines(input);
   const res: ParseResult = {
-    sheet: { notation, sections: [] }, title: '', artist: '', key: null, keyStated: false, tempo: '', notes: '', flags: [],
+    sheet: { notation, sections: [] }, title: '', artist: '', key: null, keyStated: false, tempo: '', notes: '', credits: '', flags: [],
   };
   const sections: Section[] = res.sheet.sections;
   let blank = false;
@@ -185,12 +197,13 @@ export function parseSheet(input: string, forced?: Notation): ParseResult {
     flagOthers(tokens);
     push({ kind: 'chords', text: '', chords: tokens.map((t, at) => ({ at, sym: t.sym })) });
   };
+  const credit = (s: string) => { res.credits += (res.credits && '\n') + s; };
   const note = (s: string) => { res.notes += (res.notes && '\n') + s; };
 
   /** Song details such as "Key: G". Returns true if the line was used. */
   const meta = (s: string): boolean => {
     const d = /^\{\s*(\w+)\s*(?::\s*(.*?))?\s*\}$/.exec(s);
-    const m = d ?? /^(title|song|artist|author|by|key|tempo|bpm|capo|time|ccli[^:]*)\s*[:=]\s*(.+)$/i.exec(s)
+    const m = d ?? /^(title|song|artist|author|by|key|tempo|bpm|capo|time)\s*[:=]\s*(.+)$/i.exec(s)
       ?? /^(key) of (.+)$/i.exec(s) ?? /^(capo|tempo|bpm) (?:on |fret )?(\d+.*)$/i.exec(s);
     if (!m) return false;
     const name = m[1].toLowerCase(), value = (m[2] ?? '').trim();
@@ -207,10 +220,14 @@ export function parseSheet(input: string, forced?: Notation): ParseResult {
       const start = /^(?:start_of_|so)(\w+)$/.exec(name);
       if (start) {
         const names: Record<string, string> = { c: 'Chorus', v: 'Verse', b: 'Bridge' };
-        open(value || (names[start[1]] ?? start[1][0].toUpperCase() + start[1].slice(1)));
+        open(value.replace(/^label\s*=\s*"?([^"]*)"?$/, '$1') || (names[start[1]] ?? start[1][0].toUpperCase() + start[1].slice(1)));
         return true;
       }
       if (/^(end_of_\w+|eo\w)$/.test(name)) { blank = true; return true; }
+      if (['copyright', 'ccli', 'ccli_license', 'footer'].includes(name)) { if (value) credit(name.startsWith('ccli') && !/ccli/i.test(value) ? `CCLI ${name === 'ccli' ? 'Song' : 'License'} # ${value}` : value); return true; }
+      if (['author', 'composer', 'lyricist', 'writer'].includes(name)) { if (!value || value === res.artist) return true; if (res.artist) credit(`${m[1]}: ${value}`); else res.artist = value; return true; }
+      if (['time', 'album', 'year', 'duration'].includes(name)) { if (value) note(`${name[0].toUpperCase() + name.slice(1)}: ${value}`); return true; }
+      if (/^(new_?(physical_)?page|np|npp|column_break|colb|columns|col|(text|chord)(size|font|colou?r)|ns|new_song)$/.test(name)) return true; // page layout
       if (name === 'title' || name === 't') { res.title = value; return true; }
       if (['artist', 'subtitle', 'st'].includes(name)) { res.artist = value; return true; }
       if (['comment', 'c', 'ci'].includes(name)) {
@@ -229,10 +246,13 @@ export function parseSheet(input: string, forced?: Notation): ParseResult {
 
   const isPlain = (l: string | undefined) => !!l?.trim() && !heading(l, notation) && !isTab(l)
     && !chordLine(l, notation) && !bracketedChordLine(l, notation) && !inlineLine(l, notation);
-  const looksMeta = (l: string) => /^(\{|title\b|artist\b|by\b|key\b|tempo\b|bpm\b|capo\b)/i.test(l.trim());
+  const looksMeta = (l: string) => CREDIT.test(l.trim()) || /^(\{|title\b|artist\b|by\b|key\b|tempo\b|bpm\b|capo\b)/i.test(l.trim());
 
   const handle = (line: string, next: string | undefined): boolean => {
     const s = line.trim();
+    if (CREDIT.test(s)) { credit(s); return false; }
+    const several = details(s);
+    if (several) { several.forEach((p) => { if (!meta(p)) note(p); }); return false; }
     if (meta(s)) return false;
     const h = heading(line, notation);
     if (h) {

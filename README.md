@@ -4,11 +4,11 @@ Chord sheets and lyrics for in-person worship nights. Keep your songs in one pla
 
 ## What it does
 
-- **Song library:** paste a chord sheet written in letters or Nashville numbers, and the chords line up with the words. You can adjust any that land in the wrong place.
+- **Song library:** paste a chord sheet written in letters or Nashville numbers, and the chords line up with the words. You can adjust any that land in the wrong place. You can also import one or more files: text, ChordPro, Word (.docx), rich text or PDF.
 - **Any key:** transpose a song, switch between letters and numbers, or show capo shapes.
 - **Works offline:** your songs are kept on each device you sign in on. Changes made without a connection upload by themselves later.
 - **Setlists:** put songs in order and choose a key for each.
-- **Live rooms:** people join by QR code or room code, without needing an account. Musicians see chords and words; singers see only words.
+- **Live rooms:** people join by QR code or room code, without needing an account. Musicians see chords and words; singers see only words, and can suggest songs.
 - **Add songs live:** musicians in the room can add songs from their own library or anyone else's who is signed in and playing.
 
 It is a small personal project, meant for a group that knows each other rather than as a public service. [SPEC.md](SPEC.md) describes how everything should behave.

@@ -9,6 +9,8 @@ import { useLibrary } from './library.ts';
 import { FullLogo } from './Logo.tsx';
 import { NewSong, SongEditor } from './SongEditor.tsx';
 import { CapoNote, CapoSelect, SongSheet, useCapo } from './SongSheet.tsx';
+import { useAddingFirstSong } from './Tutorial.tsx';
+import { EXAMPLE_SONG } from './tutorialSteps.ts';
 import { Choice, Dialog, DisplayControls, KeySelect, KeyStepper, modeOf, useDisplay, useLoad, useToast } from './ui.tsx';
 
 export type Me = { id: number; email: string; name: string } | null;
@@ -73,10 +75,10 @@ export function Library() {
   if (!songs.length && !q) return <main className="page narrow stack">
     <h1>Add your first song</h1>
     <p>Copy a chord sheet from anywhere and paste it in. The chords will line up with the words, and you can play it in any key.</p>
-    <Link className="button primary" href="/songs/new">Paste a chord sheet</Link>
+    <Link className="button primary" data-tour="add-song" href="/songs/new">Paste or import a song</Link>
   </main>;
   return <main className="page stack">
-    <div className="row wrap"><h1 className="grow">Songs</h1><button className="primary" onClick={() => go('/songs/new')}>Add song</button></div>
+    <div className="row wrap"><h1 className="grow">Songs</h1><button className="primary" data-tour="add-song" onClick={() => go('/songs/new')}>Add song</button></div>
     <div className="row wrap">
       <input className="grow" type="search" aria-label="Search songs" placeholder="Search title, artist or lyrics" value={q} onChange={(e) => setQ(e.target.value)} />
       <Choice label="Sort" value={sort} onChange={setSort} options={[['title', 'A–Z'], ['new', 'Newest']]} />
@@ -89,10 +91,13 @@ export const SongName = ({ s, extra }: { s: { title: string; artist: string; key
   <span className="song-name"><span className="grow"><strong>{s.title}</strong><small>{[s.artist, extra].filter(Boolean).join(' · ')}</small></span>
     {s.key && <span className="key">{s.key}</span>}</span>;
 
-export function NewSongPage() {
+export function NewSongPage({ user }: { user: number }) {
+  const learning = useAddingFirstSong(user);
   const [, go] = useLocation();
+  const toast = useToast();
   return <main className="page stack"><h1>Add a song</h1>
-    <NewSong onCancel={() => go('/')} onSave={async (s) => { const uid = await library.saveSong(null, s); go(`/songs/${uid}`, { replace: true }); }} />
+    <NewSong example={learning ? EXAMPLE_SONG : undefined} onCancel={() => go('/')} onSave={async (s) => { const uid = await library.saveSong(null, s); go(`/songs/${uid}`, { replace: true }); }}
+      many={{ each: (s) => library.saveSong(null, s), done: (n) => { toast(`${n} song${n === 1 ? '' : 's'} added`); go('/'); } }} />
   </main>;
 }
 export function EditSongPage({ id }: { id: string }) {
@@ -148,6 +153,7 @@ export function SongPage({ id }: { id: string }) {
     {song.pending && <p className={song.problem ? 'error' : 'muted'}>{song.problem ? `This couldn’t be uploaded: ${song.problem}` : 'Saved on this device. Not uploaded yet.'}</p>}
     {song.notes && <p className="notes">{song.notes}</p>}
     <SongSheet sheet={song.sheet} sourceKey={song.key} showKey={showKey} notation={show} capo={capo} />
+    {song.credits && <p className="credits">{song.credits}</p>}
     {asking && <Dialog title="Which key?" onClose={() => setAsking(false)}>
       <p>This song was written in numbers. Choose a key to see letter chords.</p>
       <KeySelect value={null} onChange={(k) => { setAsking(false); setNotation('letters'); save({ key: k }, `Key set to ${k}`); }} />
@@ -173,10 +179,10 @@ export function Setlists() {
   const [name, setName] = useState('');
   const toast = useToast();
   return <main className="page stack"><h1>Setlists</h1>
-    <form className="row" onSubmit={(e) => { e.preventDefault(); library.saveSetlist(null, { name, items: [] }).then((uid) => go(`/setlists/${uid}`), (x) => toast(x.message)); }}>
+    <form className="row" data-tour="new-setlist" onSubmit={(e) => { e.preventDefault(); library.saveSetlist(null, { name, items: [] }).then((uid) => go(`/setlists/${uid}`), (x) => toast(x.message)); }}>
       <input className="grow" aria-label="New setlist name" placeholder="New setlist, such as Friday night" value={name} onChange={(e) => setName(e.target.value)} />
       <button className="primary" disabled={!name.trim()}>Create</button></form>
-    <ul className="list">{data.map((l) => <li key={l.uid}><Link href={`/setlists/${l.uid}`}><span className="song-name"><strong className="grow">{l.name}</strong><small>{l.items.length} song{l.items.length === 1 ? '' : 's'}</small></span></Link></li>)}</ul>
+    <ul className="list" data-tour="setlist-list">{data.map((l) => <li key={l.uid}><Link href={`/setlists/${l.uid}`}><span className="song-name"><strong className="grow">{l.name}</strong><small>{l.items.length} song{l.items.length === 1 ? '' : 's'}</small></span></Link></li>)}</ul>
     {!data.length && <p className="muted">Name your first setlist above, then add songs to it.</p>}
   </main>;
 }
@@ -198,7 +204,7 @@ export function SetlistPage({ id }: { id: string }) {
   const match = songs.filter((s) => `${s.title} ${s.artist}`.toLowerCase().includes(q.toLowerCase()));
   return <main className="page stack">
     <input className="title-input" aria-label="Setlist name" value={name ?? list.name} maxLength={200} onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
-    <div className="row wrap"><button className="primary" onClick={() => start(list.uid)}>Open a room</button><button onClick={() => setAdding(true)}>Add songs</button><span className="grow" />
+    <div className="row wrap"><button className="primary" data-tour="open-room" onClick={() => start(list.uid)}>Open a room</button><button data-tour="add-to-setlist" onClick={() => setAdding(true)}>Add songs</button><span className="grow" />
       <button className="quiet" onClick={() => library.saveSetlist(null, { name: `${list.name} (copy)`, items: list.items }).then((uid) => { toast('Setlist duplicated'); go(`/setlists/${uid}`); }, (e) => toast(e.message))}>Duplicate</button>
       <button className="quiet danger" onClick={() => confirm(`Delete the setlist “${list.name}”? Its songs stay in your library.`) && library.remove(list.uid).then(() => go('/setlists'), (e) => toast(e.message))}>Delete</button></div>
     <ol className="list numbered">{list.items.map((it, i) => {

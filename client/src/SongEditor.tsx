@@ -5,6 +5,9 @@ import {
   allSymbols, emptyLine, headingToLine, insertChord, lineToHeading, placeChord, retext, setKind,
   type Line, type LineKind, type Section, type Sheet, type SongData,
 } from '../../shared/sheet.ts';
+import { sameTitle } from '../../shared/suggest.ts';
+import { ACCEPT, MAX_FILES, readSongs, titleFromName } from './importFiles.ts';
+import * as library from './library.ts';
 import { ChordLabel, lineWords } from './SongSheet.tsx';
 import { Choice, KeySelect } from './ui.tsx';
 
@@ -15,24 +18,98 @@ const EXAMPLE = `[Verse 1]
 G       G7         C         G
 Amazing grace, how sweet the sound`;
 
-/** Paste a chord sheet, check it, save it. */
-export function NewSong({ onSave, onCancel }: { onSave: (s: SongData) => Promise<void>; onCancel: () => void }) {
+type NewSongProps = {
+  onSave: (s: SongData) => Promise<void>; onCancel: () => void;
+  /** A song to offer someone who has nothing to paste yet. */
+  example?: string;
+  /** Saving several imported songs at once: `each` for every song, then `done` with how many there were. */
+  many: { each: (s: SongData) => Promise<unknown>; done: (n: number) => void };
+};
+type Draft = { song: SongData; flags: Flag[] };
+type Imported = Draft & { id: number; file: string; chosen: boolean };
+
+/** Paste a chord sheet or choose files, check the result, save it. */
+export function NewSong({ onSave, onCancel, many, example }: NewSongProps) {
   const [text, setText] = useState('');
-  const [draft, setDraft] = useState<{ song: SongData; flags: Flag[] } | null>(null);
-  if (draft) return <SongEditor initial={draft.song} flags={draft.flags} onSave={onSave} onCancel={onCancel} onRepaste={() => setDraft(null)} isNew />;
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [batch, setBatch] = useState<{ songs: Imported[]; failed: { file: string; why: string }[] } | null>(null);
+  const [reading, setReading] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+
+  const open = async (files: File[]) => {
+    if (!files.length) return;
+    const songs: Imported[] = [], failed: { file: string; why: string }[] = files.slice(MAX_FILES).map((f) => ({ file: f.name, why: `Only ${MAX_FILES} files can be imported at a time.` }));
+    for (const [i, f] of files.slice(0, MAX_FILES).entries()) {
+      setReading(files.length > 1 ? `Reading file ${i + 1} of ${files.length}…` : 'Reading the file…');
+      try {
+        const texts = await readSongs(f);
+        for (const t of texts) {
+          const d = fromText(t);
+          d.song.title ||= titleFromName(f.name) + (texts.length > 1 ? ` ${texts.indexOf(t) + 1}` : '');
+          songs.push({ ...d, id: songs.length, file: f.name, chosen: !alreadyHave(d.song) });
+        }
+      } catch (e) { failed.push({ file: f.name, why: (e as Error).message || 'This file can’t be read.' }); }
+    }
+    setReading('');
+    if (songs.length === 1 && !failed.length && !alreadyHave(songs[0].song)) setDraft(songs[0]); else setBatch({ songs, failed });
+  };
+
+  if (draft) return <SongEditor initial={draft.song} flags={draft.flags} onSave={onSave} onCancel={onCancel} onRepaste={() => { setText(draft.song.original); setDraft(null); }} isNew />;
+  if (batch) return <Batch {...batch} many={many} onBack={() => setBatch(null)} />;
   return <div className="stack">
-    <label htmlFor="paste">Paste a chord sheet or lyrics. Letter chords and Nashville numbers both work, above the words or inline like [G].</label>
+    <div className="import"><button disabled={!!reading} onClick={() => input.current!.click()}>Import file(s)</button>
+      <small className="muted" role="status">{reading || 'Text, ChordPro (including SongSelect), Word, rich text or PDF. You can choose several.'}</small>
+      <input ref={input} type="file" multiple hidden accept={ACCEPT} aria-label="Import files" onChange={(e) => { const files = [...e.target.files ?? []]; e.target.value = ''; void open(files); }} /></div>
+    <label htmlFor="paste">Or paste a chord sheet or lyrics. Letter chords and Nashville numbers both work, above the words or inline like [G].</label>
     <textarea id="paste" className="paste" autoFocus spellCheck={false} value={text} placeholder={EXAMPLE} onChange={(e) => setText(e.target.value)} />
     <div className="row">
-      <button className="primary" disabled={!text.trim()} onClick={() => { const { song, flags } = fromText(text); setDraft({ song, flags }); }}>Check it</button>
+      <button className="primary" data-tour={text.trim() || !example ? 'new-song' : undefined} disabled={!text.trim()} onClick={() => setDraft(fromText(text))}>Check it</button>
+      {example && !text.trim() && <button data-tour="new-song" onClick={() => setText(example)}>Use an example</button>}
       <button className="quiet" onClick={onCancel}>Cancel</button>
     </div>
   </div>;
 }
 
+const alreadyHave = (s: SongData) => library.songs().some((x) => sameTitle(x.title, s.title));
+
+/** Several imported songs, to look over and save together. */
+function Batch({ songs: first, failed, many, onBack }: { songs: Imported[]; failed: { file: string; why: string }[]; many: NewSongProps['many']; onBack: () => void }) {
+  const [songs, setSongs] = useState(first);
+  const [open, setOpen] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false), [error, setError] = useState('');
+  const saved = useRef(0);
+  const change = (id: number, p: Partial<Imported>) => setSongs((all) => all.map((s) => s.id === id ? { ...s, ...p } : s));
+  const chosen = songs.filter((s) => s.chosen);
+  const editing = songs.find((s) => s.id === open);
+  if (editing) return <SongEditor key={editing.id} initial={editing.song} flags={editing.flags} saveLabel="Done" onCancel={() => setOpen(null)}
+    onSave={async (song) => { change(editing.id, { song, flags: [], chosen: true }); setOpen(null); }} />;
+  const save = async () => {
+    setSaving(true); setError('');
+    // Each one leaves the list as it is saved, so trying again after a problem adds nothing twice.
+    try { for (const s of chosen) { await many.each(s.song); saved.current++; setSongs((all) => all.filter((x) => x !== s)); } } catch (e) { setError((e as Error).message); setSaving(false); return; }
+    many.done(saved.current);
+  };
+  return <div className="stack">
+    {songs.length > 0 && <><p>Untick any you don’t want, and open a song to check it.</p>
+      <ul className="list">{songs.map((s) => {
+        const have = alreadyHave(s.song), twin = songs.some((x) => x !== s && sameTitle(x.song.title, s.song.title));
+        const chords = allSymbols(s.song.sheet).length;
+        return <li key={s.id} className="row"><label className="row grow pick"><input type="checkbox" checked={s.chosen} disabled={saving} onChange={(e) => change(s.id, { chosen: e.target.checked })} />
+          <span className="grow"><strong>{s.song.title}</strong><small>{[s.song.artist, chords ? (s.song.key ? `Key of ${s.song.key}` : 'Chords, no key') : 'Words only', s.file].filter(Boolean).join(' · ')}</small>
+            {have ? <small className="error">Already in your library</small> : twin && <small className="error">Another file here has the same title</small>}
+            {s.flags.length > 0 && <small className="error">{s.flags.length} thing{s.flags.length > 1 ? 's' : ''} worth checking</small>}</span></label>
+          <button disabled={saving} aria-label={`Check ${s.song.title}`} onClick={() => setOpen(s.id)}>Check</button></li>;
+      })}</ul></>}
+    {failed.length > 0 && <div className="flags" role="alert"><strong>{failed.length === 1 ? 'One file couldn’t be imported' : `${failed.length} files couldn’t be imported`}</strong><ul>{failed.map((f, i) => <li key={i}><code>{f.file}</code> {f.why}</li>)}</ul></div>}
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="row">{songs.length > 0 && <button className="primary" disabled={saving || !chosen.length} onClick={save}>{saving ? 'Saving…' : `Save ${chosen.length} song${chosen.length === 1 ? '' : 's'}`}</button>}
+      <button className="quiet" disabled={saving} onClick={() => { if (!songs.length || confirm('Go back without saving these songs?')) onBack(); }}>Back</button></div>
+  </div>;
+}
+
 function fromText(text: string, notation?: Notation): { song: SongData; flags: Flag[] } {
   const p = parseSheet(text, notation);
-  return { flags: p.flags, song: { title: p.title, artist: p.artist, key: p.key, playKey: null, playNotation: null, tempo: p.tempo, notes: p.notes, sheet: p.sheet, original: text } };
+  return { flags: p.flags, song: { title: p.title, artist: p.artist, key: p.key, playKey: null, playNotation: null, tempo: p.tempo, notes: p.notes, credits: p.credits, sheet: p.sheet, original: text } };
 }
 
 /** Undo history. Consecutive changes with the same tag (such as typing) count as one step. */
@@ -50,8 +127,8 @@ function useHistory(initial: SongData) {
   };
 }
 
-type EditorProps = { initial: SongData; flags?: Flag[]; isNew?: boolean; onSave: (s: SongData) => Promise<void>; onCancel: () => void; onRepaste?: () => void };
-export function SongEditor({ initial, flags: firstFlags = [], isNew, onSave, onCancel, onRepaste }: EditorProps) {
+type EditorProps = { initial: SongData; flags?: Flag[]; isNew?: boolean; saveLabel?: string; onSave: (s: SongData) => Promise<void>; onCancel: () => void; onRepaste?: () => void };
+export function SongEditor({ initial, flags: firstFlags = [], isNew, saveLabel = 'Save song', onSave, onCancel, onRepaste }: EditorProps) {
   const { song, change, undo, redo, canUndo, canRedo } = useHistory(initial);
   const [flags, setFlags] = useState(firstFlags);
   const [sel, setSel] = useState<Selection | null>(null);
@@ -71,8 +148,8 @@ export function SongEditor({ initial, flags: firstFlags = [], isNew, onSave, onC
     return () => removeEventListener('beforeunload', warn);
   }, [canUndo]);
 
-  const field = (k: 'title' | 'artist' | 'tempo' | 'notes') => ({
-    value: song[k], onChange: (e: { target: { value: string } }) => { const v = e.target.value; change((s) => ({ ...s, [k]: v }), k); },
+  const field = (k: 'title' | 'artist' | 'tempo' | 'notes' | 'credits') => ({
+    value: song[k] ?? '', onChange: (e: { target: { value: string } }) => { const v = e.target.value; change((s) => ({ ...s, [k]: v }), k); },
   });
   const setSheet = (fn: (s: Sheet) => Sheet, tag?: string) => change((s) => ({ ...s, sheet: fn(s.sheet) }), tag);
   const setSection = (si: number, fn: (s: Section) => Section, tag?: string) =>
@@ -234,6 +311,7 @@ export function SongEditor({ initial, flags: firstFlags = [], isNew, onSave, onC
       <label>Tempo (optional)<input {...field('tempo')} maxLength={40} /></label>
     </div>
     <label>Notes (optional)<textarea rows={2} {...field('notes')} /></label>
+    {(initial.credits || song.credits) && <label>Copyright and credits (optional)<textarea rows={2} {...field('credits')} /></label>}
 
     {song.original && (isNew || showOriginal) && <div className="row wrap">
       <span>Chords read as</span>
@@ -281,7 +359,7 @@ export function SongEditor({ initial, flags: firstFlags = [], isNew, onSave, onC
     <div className="save-bar">
       {error && <p className="error" role="alert">{error}</p>}
       <div className="row">
-        <button className="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save song'}</button>
+        <button className="primary" data-tour="new-song" disabled={busy} onClick={save}>{busy ? 'Saving…' : saveLabel}</button>
         <button type="button" disabled={!canUndo} onClick={() => step(undo)}>Undo</button>
         <button type="button" disabled={!canRedo} onClick={() => step(redo)}>Redo</button>
         <span className="grow" />

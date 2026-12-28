@@ -98,3 +98,41 @@ test('fifty people hear about a song change quickly', async () => {
   await h.act('current', { id: h.state!.queue[1].id });
   while (!crowd.every((c) => c.state!.currentId === h.state!.queue[1].id)) { await settle(); assert.ok(Date.now() - t < 2000); }
 });
+
+test('singers suggest songs; the same song is counted once with everyone who wants it', async () => {
+  const { h, m, g, s, b, code } = await setup('6');
+  const t = await app.browser().room(code, 'Tia', 'singer');
+  await s.act('suggest', { title: ' Way   Maker ' });
+  await s.act('suggest', { title: 'Holy Forever', artist: 'Chris Tomlin' });
+  await t.act('suggest', { title: 'holy forever (live)' });
+  await s.act('suggest', { title: 'Holy Forever' }); // asking twice changes nothing
+  for (const p of [h, m, g, s, t]) assert.deepEqual(p.state!.suggestions.map((x) => [x.title, x.artist, x.by]),
+    [['Holy Forever', 'Chris Tomlin', ['Sam', 'Tia']], ['Way Maker', '', ['Sam']]]);
+  assert.deepEqual([s, t, g].map((p) => p.state!.suggestions[1].mine), [true, false, false]);
+
+  await assert.rejects(g.act('suggest', { title: 'X' }), /Musicians can add/);
+  await assert.rejects(s.act('suggest', { title: '  ' }), /Enter the name/);
+  await assert.rejects(s.act('suggest', { title: 'song a' }), /already in tonight/);
+  await assert.rejects(t.act('dismiss', { id: s.state!.suggestions[0].id }), /Only the host/);
+
+  const way = s.state!.suggestions[1].id;
+  await t.act('want', { id: way, on: true });
+  assert.deepEqual(h.state!.suggestions[1].by, ['Sam', 'Tia']);
+  await s.act('want', { id: way, on: false }); await t.act('want', { id: way, on: false });
+  assert.equal(h.state!.suggestions.length, 1);
+  await assert.rejects(s.act('want', { id: way, on: true }), /has gone/);
+
+  // Adding a song by its title, or for a suggestion with a different title, settles it.
+  await t.act('suggest', { title: 'song b' }); await s.act('suggest', { title: 'That holy one' });
+  const lib = await h.act('library', { q: 'Song B' });
+  await h.act('add', { songId: b.id, ownerId: lib[0].ownerId, suggestion: h.state!.suggestions.find((x) => x.title === 'That holy one')!.id });
+  assert.deepEqual(h.state!.suggestions.map((x) => x.title), ['Holy Forever']);
+  assert.ok(t.notices.some((n) => n.includes('which you suggested')) && !g.notices.some((n) => n.includes('which you suggested')));
+
+  await h.act('kick', { id: t.state!.me.id });
+  assert.deepEqual(h.state!.suggestions[0].by, ['Sam']);
+  await h.act('dismiss', { id: h.state!.suggestions[0].id });
+  assert.equal(s.state!.suggestions.length, 0);
+  for (let i = 0; i < 10; i++) await s.act('suggest', { title: `Wish ${i}` });
+  await assert.rejects(s.act('suggest', { title: 'One more' }), /up to 10/);
+});

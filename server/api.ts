@@ -20,6 +20,7 @@ export function cleanSong(v: any): SongData {
     title, artist: s(v.artist, 200), key: normalizeKey(v.key), playKey: normalizeKey(v.playKey),
     playNotation: v.playNotation === 'letters' || v.playNotation === 'numbers' ? v.playNotation : null,
     tempo: s(v.tempo, 40), notes: s(v.notes, 5000), sheet,
+    ...(s(v.credits, 3000) && { credits: s(v.credits, 3000) }),
     original: typeof v.original === 'string' ? v.original.slice(0, 200_000) : '',
   };
 }

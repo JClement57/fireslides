@@ -29,7 +29,7 @@ export type SyncState = 'ok' | 'syncing' | 'offline' | 'signedOut';
 const records = new Map<string, Rec>();
 const words = new WeakMap<SongData, string>();
 const listeners = new Set<() => void>();
-let user = 0, version = 0, state: SyncState = 'ok', onClash: (title: string) => void = () => {};
+let user = 0, synced = 0, version = 0, state: SyncState = 'ok', onClash: (title: string) => void = () => {};
 const changed = () => { version++; for (const l of listeners) l(); };
 const setState = (s: SyncState) => { if (s !== state) { state = s; changed(); } };
 const uuid = () => {
@@ -109,7 +109,7 @@ export async function openLibrary(userId: number, clash: (title: string) => void
 /** Remove this person's songs from the device. */
 export async function clearLibrary() {
   const id = user;
-  user = 0;
+  user = synced = 0;
   records.clear();
   await running;
   const mine = ((await read<Rec[]>('records')) ?? []).filter((r) => r.userId === id).map((r) => r.pk);
@@ -147,6 +147,8 @@ export function setlist(ref: string): LocalSetlist | null {
 }
 export const setlistsUsing = (uid: string) => setlists().filter((l) => l.items.some((i) => i.song === uid)).length;
 const unsent = () => [...records.values()].filter((r) => r.edit);
+/** This library has been compared with the server's since the app was opened. */
+export const isSynced = () => !!user && synced === user;
 export const pendingCount = () => unsent().length;
 
 /** Re-render when the library or its connection changes. */
@@ -164,7 +166,8 @@ async function put(kind: Rec['kind'], uid: string | null, data: SongData | Setli
   return id;
 }
 const songFields = (s: SongData): SongData => ({ title: s.title.trim() || 'Untitled', artist: s.artist, key: s.key, playKey: s.playKey,
-  playNotation: s.playNotation, tempo: s.tempo, notes: s.notes, sheet: s.sheet, original: s.original });
+  playNotation: s.playNotation, tempo: s.tempo, notes: s.notes, sheet: s.sheet, original: s.original,
+  ...(s.credits?.trim() && { credits: s.credits.trim() }) });
 /** `base` is the version an edit started from, so that a change arriving meanwhile is not overwritten. */
 export const saveSong = (uid: string | null, s: SongData, base?: number) => put('song', uid, songFields(s), base);
 export const saveSetlist = (uid: string | null, l: SetlistData) => put('setlist', uid, { name: l.name.trim(), items: l.items });
@@ -220,6 +223,7 @@ async function exchange(me: number) {
     await take(me, res, batch, since);
     since = res.rev;
   } while (sent.length);
+  if (synced !== me) { synced = me; changed(); }
 }
 
 async function take(me: number, res: SyncResponse, sent: Rec[], since: number) {

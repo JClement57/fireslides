@@ -4,6 +4,8 @@ releases
 data
 .DS_Store
 .env
+.env.*
+!.env.example
 .wrangler
 .dev.vars
 # Private notes, kept on this computer only

@@ -1,20 +1,20 @@
 // Looks after the copy of the app that runs on Cloudflare. Run "npm run cloud" to see what it can do.
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { openDb } from '../server/db.ts';
 import { sqliteFile } from '../server/sqlite.ts';
-import { backups, backUp, data, fail, home, sleep } from './common.ts';
+import { backups, backUp, data, envFile, fail, home, siteName, sleep } from './common.ts';
 import { installRelease, run } from './release.ts';
 
 const { env } = process, [command, arg] = process.argv.slice(2);
-/** Settings live in .env, which git ignores. */
+/** Settings live in .env (or .env.NAME for an extra site), which git ignores. */
 function setting(name: string, make: () => string): string {
   if (env[name]) return env[name];
   const v = env[name] = make();
-  appendFileSync(join(home, '.env'), `\n${name}=${v}\n`, { mode: 0o600 });
+  appendFileSync(envFile, `\n${name}=${v}\n`, { mode: 0o600 });
   return v;
 }
 const site = () => (env.CLOUD_URL ?? fail('Put the app online first with "npm run cloud -- deploy".')).replace(/\/$/, '');
@@ -32,7 +32,7 @@ const ask = async (q: string) => { const i = createInterface({ input: process.st
 async function backup(): Promise<string> {
   const { schema, counts } = await admin('GET', '/summary');
   mkdirSync(backups, { recursive: true });
-  const path = join(backups, `cloud-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+  const path = join(backups, `cloud-${siteName && siteName + '-'}${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
   const db = openDb(sqliteFile(path));
   if (db.raw.version() !== schema) { db.raw.close(); rmSync(path); throw new Error('The site runs a different version. Use the matching version of this folder.'); }
   db.raw.exec('PRAGMA journal_mode = DELETE');
@@ -83,22 +83,24 @@ async function restore(file: string) {
 const live = async () => { try { return (await (await fetch(site() + '/api/status', { signal: AbortSignal.timeout(5000) })).json() as any).version as string; } catch { return null; } };
 
 async function deploy(folder: string, version: string) {
+  const { CLOUD_DOMAIN: domain, CLOUD_PROFILE } = env, profile = CLOUD_PROFILE ? ['--profile', CLOUD_PROFILE] : [];
   setting('INVITE_CODE', () => randomBytes(4).toString('hex'));
   setting('ADMIN_KEY', () => randomBytes(32).toString('hex'));
   const first = !env.CLOUD_URL;
   if (!first && await live()) console.log(`Saved a backup to:\n${await backup()}`);
-  const secrets = join(data, 'secrets.json');
-  let out: string;
-  try {
-    writeFileSync(secrets, JSON.stringify({ INVITE_CODE: env.INVITE_CODE, ADMIN_KEY: env.ADMIN_KEY }), { mode: 0o600 });
-    out = run('npx', ['wrangler', 'deploy', '--var', `APP_VERSION:${version}`, '--secrets-file', secrets], folder);
-  } finally { rmSync(secrets, { force: true }); }
-  setting('CLOUD_URL', () => /https:\/\/\S+\.workers\.dev/.exec(out)?.[0] ?? fail(`It was sent, but no address came back:\n${out}`));
+  const secrets = join(data, 'secrets.json'), config = join(folder, 'wrangler.domain.jsonc'), tidy = () => { for (const f of [secrets, config]) rmSync(f, { force: true }); };
+  process.once('exit', tidy); // a failed command ends the program at once
+  writeFileSync(secrets, JSON.stringify({ INVITE_CODE: env.INVITE_CODE, ADMIN_KEY: env.ADMIN_KEY }), { mode: 0o600 });
+  // With its own domain, a site needs no workers.dev address, which the account may not have set up.
+  if (domain) writeFileSync(config, readFileSync(join(folder, 'wrangler.jsonc'), 'utf8').replace('"workers_dev": true', '"workers_dev": false'));
+  const out = run('npx', ['wrangler', 'deploy', '--var', `APP_VERSION:${version}`, '--secrets-file', secrets, ...(domain ? ['--config', config, '--domain', domain] : []), ...profile], folder);
+  tidy();
+  setting('CLOUD_URL', () => domain ? `https://${domain}` : /https:\/\/\S+\.workers\.dev/.exec(out)?.[0] ?? fail(`It was sent, but no address came back:\n${out}`));
   for (const until = Date.now() + (first ? 120_000 : 45_000); Date.now() < until; await sleep(1500)) {
     if (await live() === version) { console.log(`Version ${version} is online at ${site()}`); return; }
   }
   if (first) fail(`It was sent to ${site()} but is not answering yet. New addresses can take a few minutes.`);
-  run('npx', ['wrangler', 'rollback', '--yes', '--message', `${version} did not start`], folder);
+  run('npx', ['wrangler', 'rollback', '--yes', '--message', `${version} did not start`, ...profile], folder);
   fail(`${version} did not start, so the version before it was put back. If anything is missing, use "npm run cloud -- restore" with the backup above.`);
 }
 

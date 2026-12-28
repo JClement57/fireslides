@@ -17,6 +17,7 @@ export type SongData = {
   playKey: string | null;          // saved default display key, if different
   playNotation: Notation | null;   // saved default notation, if different
   tempo: string; notes: string;
+  credits?: string;                // copyright and licence lines; left out when there are none
   sheet: Sheet; original: string;
 };
 export type Song = SongData & { id: number; uid: string; createdAt: number };

@@ -12,8 +12,15 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   if (e.request.mode === 'navigate') e.respondWith(page(e.request));
-  else if (url.pathname.startsWith('/assets/')) e.respondWith(caches.match(e.request).then((r) => r ?? fetch(e.request)));
+  else if (url.pathname.startsWith('/assets/')) e.respondWith(caches.match(e.request).then((r) => r ?? keep(e.request)));
 });
+
+/** Fetch a part of the app that is not needed by everyone, and keep it for next time. */
+async function keep(request) {
+  const r = await fetch(request);
+  if (r.ok) { const c = await caches.open(CACHE); await c.put(request, r.clone()).catch(() => {}); }
+  return r;
+}
 
 /** The newest version if the server answers soon, otherwise the saved one. */
 async function page(request) {

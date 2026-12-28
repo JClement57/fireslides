@@ -49,6 +49,13 @@ One person can host one night and join as a musician or singer on another. Any a
 - Editing covers song details, lyrics, chords, section labels and section order.
 - An empty library points the user straight to pasting a first song.
 
+### Tutorial
+
+- Someone with an empty library is guided through adding a song, making a setlist and hosting a room, using the real app. What they make is kept.
+- Each step moves on when it is done. Next is always available, the tutorial can be skipped, and progress survives a reload.
+- It starts by itself once per account on each device, and only if the account has no songs or setlists. **Replay tutorial** in the Menu starts it again.
+- Guests in a room never see it.
+
 ### Working offline and syncing
 
 - Once someone has signed in on a device, their library works there without a connection. They can open the app, paste a new song, and view, search, transpose, edit and delete songs.
@@ -73,6 +80,15 @@ The user pastes text, sees a preview of the interpreted result, fixes anything w
 4. **Nashville numbers**, including accidentals, qualities and slash chords (`1`, `6m`, `6-`, `b7`, `4maj7`, `5/7`).
 5. **Section headings**, such as `[Verse 1]`, `Chorus:` or `BRIDGE`.
 6. **Chord-only lines**, such as intros and turnarounds, including bar lines and repeat marks.
+
+### Importing files
+
+- **Import file(s)** sits beside pasting and accepts one or more files: plain text, ChordPro (including SongSelect's), Word (.docx), rich text and PDF.
+- One song opens for checking, as a pasted song does. Several are listed so each can be checked, renamed or left out before saving together.
+- Chords stay over the right words even where the document's letters differ in width.
+- Songs already in the library are pointed out and left unticked. A file that can't be read is named with the reason, and does not stop the others.
+- Copyright lines and CCLI numbers are kept and shown beneath the song, including to singers.
+- Files are read on the device. Scans, photos and older Word files (.doc) are not supported.
 
 ### Behaviour
 
@@ -186,7 +202,10 @@ Amazing grace, how sweet the sound
 
 ### Adding songs live
 
-- The host and all musicians can add songs to the queue. Singers cannot.
+- The host and all musicians can add songs to the queue. Singers cannot, but they can suggest songs.
+- **Suggestions:** a singer names a song, and an artist if they like. Everyone in the room can see what has been suggested, and other singers can add their name to a suggestion. The same song suggested twice counts as one, even if it is typed slightly differently.
+- When a musician adds a song, suggestions come first, highlighted, with who asked for them. Those wanted by the most people are at the top and stand out more. If a suggested song is in an available library it can be added from there; otherwise a signed-in musician can paste it.
+- Adding a suggested song clears the suggestion and tells the singers who asked. The host or a co-leader can dismiss a suggestion.
 - They can choose from the combined libraries of the host and every signed-in musician in the room, regardless of whose song it is.
 - The picker is searchable across all of those libraries and shows whose library each song is from.
 - When adding, choose the key and either "play next" or "add to end".
@@ -208,6 +227,8 @@ Amazing grace, how sweet the sound
 | Change own display settings | Yes | Yes | Yes |
 | Browse the queue | Yes | Yes | Yes |
 | Add a song | Yes | Yes | No |
+| Suggest a song | No need | No need | Yes |
+| Dismiss a suggestion | Yes | No | No |
 | Remove a song | Any | Only ones they added | No |
 | Change the current song, queue order or shared key | Yes | No | No |
 | Remove a participant or end the room | Yes | No | No |
