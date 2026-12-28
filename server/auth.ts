@@ -1,29 +1,19 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import type { IncomingMessage } from 'node:http';
-import { promisify } from 'node:util';
+import { createHash, randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import type { DB, User } from './db.ts';
+import { checkPassword, hashPassword, limiter, sameText } from './guard.ts';
 
-const scryptAsync = promisify(scrypt) as (p: string, s: Buffer, n: number) => Promise<Buffer>;
 const COOKIE = 'fs_session';
 const LIFETIME = 60 * 24 * 60 * 60 * 1000;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
-async function hashPassword(p: string) {
-  const salt = randomBytes(16);
-  return `${salt.toString('hex')}:${(await scryptAsync(p, salt, 64)).toString('hex')}`;
-}
-async function checkPassword(p: string, stored: string) {
-  const [salt, hash] = stored.split(':');
-  return timingSafeEqual(await scryptAsync(p, Buffer.from(salt, 'hex'), 64), Buffer.from(hash, 'hex'));
-}
-
-function token(req: IncomingMessage): string | null {
+type HasCookie = { headers: { cookie?: string } };
+function token(req: HasCookie): string | null {
   const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([a-f0-9]+)`).exec(req.headers.cookie ?? '');
   return m && m[1];
 }
 
-export function userFor(db: DB, req: IncomingMessage): User | null {
+export function userFor(db: DB, req: HasCookie): User | null {
   const t = token(req);
   if (!t) return null;
   const r = db.raw.prepare(`SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
@@ -31,9 +21,13 @@ export function userFor(db: DB, req: IncomingMessage): User | null {
   return r ? { ...r } : null;
 }
 
-export function authRoutes(db: DB, secureCookies: boolean) {
+type Options = { secureCookies: boolean; inviteCode?: string; who: (req: Request) => string };
+export function authRoutes(db: DB, { secureCookies, inviteCode, who }: Options) {
   const router = Router();
-  const failures = new Map<string, { n: number; until: number }>();
+  const MINUTE = 60_000;
+  const perAccount = limiter(8, 5 * MINUTE), perVisitor = limiter(60, 10 * MINUTE); // failed sign-ins
+  const signups = limiter(20, 60 * MINUTE), badInvites = limiter(10, 10 * MINUTE);
+  const tooMany = (res: Response) => { res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' }); };
   let dummy: Promise<string> | undefined;
 
   const cookie = (req: Request) => ({ httpOnly: true, sameSite: 'lax' as const, secure: secureCookies || req.secure, path: '/' });
@@ -50,33 +44,36 @@ export function authRoutes(db: DB, secureCookies: boolean) {
   router.post('/signup', async (req, res) => {
     const email = field(req.body?.email, 200).toLowerCase(), name = field(req.body?.name, 60);
     const password = req.body?.password;
+    if (signups.full(who(req)) || badInvites.full(who(req))) { tooMany(res); return; }
+    if (inviteCode && !sameText(field(req.body?.invite, 200), inviteCode)) {
+      badInvites.hit(who(req));
+      res.status(403).json({ error: 'That invite code isn’t right.' }); return;
+    }
     if (!/^\S+@\S+\.\S+$/.test(email)) { res.status(400).json({ error: 'Enter a valid email address.' }); return; }
     if (!name) { res.status(400).json({ error: 'Enter your name.' }); return; }
     if (typeof password !== 'string' || password.length < 8 || password.length > 200) {
       res.status(400).json({ error: 'Use a password of at least 8 characters.' }); return;
     }
+    signups.hit(who(req));
     const pass = await hashPassword(password);
-    const { changes, lastInsertRowid } = db.raw.prepare('INSERT OR IGNORE INTO users (email, name, pass) VALUES (?,?,?)').run(email, name, pass);
-    if (!changes) { res.status(409).json({ error: 'An account with that email already exists. Sign in instead.' }); return; }
-    start(req, res, { id: Number(lastInsertRowid), email, name });
+    const added = db.raw.prepare('INSERT OR IGNORE INTO users (email, name, pass) VALUES (?,?,?) RETURNING id').get(email, name, pass) as { id: number } | undefined;
+    if (!added) { res.status(409).json({ error: 'An account with that email already exists. Sign in instead.' }); return; }
+    start(req, res, { id: added.id, email, name });
   });
 
   router.post('/login', async (req, res) => {
     const email = field(req.body?.email, 200).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password.slice(0, 200) : '';
-    const now = Date.now();
-    if (failures.size > 5000) for (const [k, v] of failures) if (v.until < now) failures.delete(k);
-    const slot = `${req.ip}|${email}`;
-    const f = failures.get(slot);
-    if (f && f.n >= 8 && f.until > now) { res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' }); return; }
+    const slot = `${who(req)}|${email}`;
+    if (perAccount.full(slot) || perVisitor.full(who(req))) { tooMany(res); return; }
     const row = db.raw.prepare('SELECT * FROM users WHERE email = ?').get(email) as any;
     dummy ??= hashPassword('x');
     const ok = await checkPassword(password, row?.pass ?? (await dummy));
     if (!row || !ok) {
-      failures.set(slot, { n: f && f.until > now ? f.n + 1 : 1, until: now + 5 * 60_000 });
+      perAccount.hit(slot); perVisitor.hit(who(req));
       res.status(401).json({ error: 'That email and password do not match.' }); return;
     }
-    failures.delete(slot);
+    perAccount.clear(slot);
     start(req, res, { id: row.id, email: row.email, name: row.name });
   });
 

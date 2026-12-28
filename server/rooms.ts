@@ -1,17 +1,19 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import type { IncomingMessage, Server } from 'node:http';
-import { WebSocketServer, type WebSocket } from 'ws';
 import { normalizeKey } from '../shared/music.ts';
 import type { EntrySong, LibrarySong, Person, Role, RoomState, ServerMessage } from '../shared/room.ts';
 import { effectiveKey, lyricsOnly, type SetlistItem, type SongData } from '../shared/sheet.ts';
 import { ApiError } from './api.ts';
 import { userFor } from './auth.ts';
 import type { DB, User } from './db.ts';
+import type { limiter } from './guard.ts';
 
 type Member = { id: string; token: string; name: string; role: Role; userId: number | null; coLeader: boolean; removed: boolean };
 type Entry = { id: string; ownerId: number; songId: number; addedBy: string; addedByName: string; key: string | null; song: SongData };
 type Room = { code: string; name: string; hostId: number; hostName: string; queue: Entry[]; currentId: string | null; members: Member[] };
-type Conn = { ws: WebSocket; member: Member; room: Live; sent: Set<string>; user: User | null };
+export type Socket = { readyState: number; send(text: string): void; close(code?: number): void };
+export type Visitor = { who: string; cookie?: string };
+export type Rooms = ReturnType<typeof createRooms>;
+type Conn = { ws: Socket; member: Member; room: Live; sent: Set<string>; user: User | null };
 type Live = { room: Room; conns: Set<Conn>; lastActivity: number; endedAt: number | null };
 
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -19,7 +21,8 @@ const IDLE_LIMIT = 12 * 60 * 60 * 1000;
 const id = () => randomBytes(8).toString('hex');
 const cleanName = (v: unknown) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, 40) : '');
 
-export function createRooms(db: DB, now: () => number = Date.now) {
+type Options = { now?: () => number; wrongCodes: ReturnType<typeof limiter> };
+export function createRooms(db: DB, { now = Date.now, wrongCodes }: Options) {
   const live = new Map<string, Live>();
 
   function save(l: Live) {
@@ -91,7 +94,7 @@ export function createRooms(db: DB, now: () => number = Date.now) {
 
   // ---- Live connections ----
 
-  const send = (ws: WebSocket, m: ServerMessage) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
+  const send = (ws: Socket, m: ServerMessage) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
   const isHost = (l: Live, m: Member) => m.userId === l.room.hostId;
   const canLead = (l: Live, m: Member) => isHost(l, m) || (m.coLeader && m.role === 'musician');
   const canPlay = (l: Live, m: Member) => isHost(l, m) || m.role === 'musician';
@@ -221,12 +224,13 @@ export function createRooms(db: DB, now: () => number = Date.now) {
     return song;
   };
 
-  function join(ws: WebSocket, req: IncomingMessage, a: any): Conn | null {
+  function join(ws: Socket, from: Visitor, a: any): Conn | null {
     const refuse = (reason: 'ended' | 'removed' | 'missing') => { send(ws, { type: 'closed', reason }); ws.close(4000); return null; };
+    if (wrongCodes.full(from.who)) return refuse('missing');
     const l = find(String(a.code ?? ''));
-    if (!l) return refuse('missing');
+    if (!l) { wrongCodes.hit(from.who); return refuse('missing'); }
     if (l.endedAt) return refuse('ended');
-    const user = userFor(db, req), { members } = l.room;
+    const user = userFor(db, { headers: { cookie: from.cookie } }), { members } = l.room;
     let m = members.find((x) => x.token === a.token && typeof a.token === 'string');
     if (m?.removed || (user && members.some((x) => x.removed && x.userId === user.id))) return refuse('removed');
     // A token belongs to one person: if someone else has signed in on this device, start afresh.
@@ -246,47 +250,33 @@ export function createRooms(db: DB, now: () => number = Date.now) {
     return c;
   }
 
-  function attach(server: Server) {
-    const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
-    server.on('upgrade', (req, socket, head) => {
-      if (new URL(req.url ?? '/', 'http://x').pathname !== '/ws') return;
-      const origin = req.headers.origin;
-      let sameHost = !origin;
-      try { sameHost ||= new URL(origin!).host === req.headers.host; } catch { /* malformed origin */ }
-      if (!sameHost) { socket.destroy(); return; }
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        let conn: Conn | null = null, alive = true;
-        ws.on('pong', () => { alive = true; });
-        const beat = setInterval(() => { if (!alive) ws.terminate(); else { alive = false; ws.ping(); } }, 15_000);
-        ws.on('error', () => ws.terminate());
-        ws.on('close', () => {
-          clearInterval(beat);
-          if (conn?.room.conns.delete(conn)) sync(conn.room);
-        });
-        ws.on('message', (raw) => {
-          alive = true;
-          let a: any;
-          try { a = JSON.parse(String(raw)); } catch { return; }
-          if (!a || typeof a !== 'object') return;
-          if (!conn) { if (a.type === 'join') conn = join(ws, req, a); return; }
-          if (!conn.room.conns.has(conn)) return;
-          try {
-            const run = Object.hasOwn(actions, a.type) ? actions[a.type] : null;
-            if (!run) throw new ApiError(400, 'Unknown action.');
-            const data = run(conn, a);
-            send(ws, { type: 'reply', re: a.re, data: QUIET.has(a.type) ? data ?? {} : {} });
-            if (!QUIET.has(a.type)) { touch(conn.room); sync(conn.room); }
-          } catch (e) {
-            if (!(e instanceof ApiError)) console.error(e);
-            send(ws, { type: 'reply', re: a.re, error: e instanceof ApiError ? e.message : 'Something went wrong.' });
-          }
-        });
-      });
-    });
-    const sweep = setInterval(() => { for (const code of [...live.keys()]) find(code); }, 60_000);
-    sweep.unref();
-    return () => { clearInterval(sweep); for (const c of wss.clients) c.terminate(); };
+  /** Take over a new connection. Whoever owns it passes on its messages and says when it closes. */
+  function connect(ws: Socket, from: Visitor) {
+    let conn: Conn | null = null;
+    return {
+      joined: () => !!conn,
+      /** End the room if nothing has happened in it for hours. */
+      check() { if (conn) find(conn.room.room.code); },
+      closed() { if (conn?.room.conns.delete(conn)) sync(conn.room); },
+      message(raw: string) {
+        let a: any;
+        try { a = JSON.parse(raw); } catch { return; }
+        if (!a || typeof a !== 'object') return;
+        if (!conn) { if (a.type === 'join') conn = join(ws, from, a); return; }
+        if (!conn.room.conns.has(conn)) return;
+        try {
+          const run = Object.hasOwn(actions, a.type) ? actions[a.type] : null;
+          if (!run) throw new ApiError(400, 'Unknown action.');
+          const data = run(conn, a);
+          send(ws, { type: 'reply', re: a.re, data: QUIET.has(a.type) ? data ?? {} : {} });
+          if (!QUIET.has(a.type)) { touch(conn.room); sync(conn.room); }
+        } catch (e) {
+          if (!(e instanceof ApiError)) console.error(e);
+          send(ws, { type: 'reply', re: a.re, error: e instanceof ApiError ? e.message : 'Something went wrong.' });
+        }
+      },
+    };
   }
 
-  return { create, find, saveSetlist, attach };
+  return { create, find, saveSetlist, connect };
 }

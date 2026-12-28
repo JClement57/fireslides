@@ -78,7 +78,7 @@ test('reconnecting keeps identity; ending closes and saves', async () => {
   assert.equal((await host.call('GET', `/songs/${saved.items[1].songId}`)).data.title, 'Song B');
 });
 
-test('rooms expire after 12 idle hours', async () => {
+test('rooms expire after 12 idle hours', { skip: !!process.env.TEST_URL && 'needs to change the clock' }, async () => {
   const { h, code } = await setup('4');
   app.clock.offset = 11.9 * 3600_000;
   assert.equal((await app.browser().call('GET', `/rooms/${code}`)).data.status, 'open');

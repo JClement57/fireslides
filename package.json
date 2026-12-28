@@ -11,7 +11,12 @@
     "build": "vite build",
     "start": "NODE_ENV=production node --disable-warning=ExperimentalWarning server/index.ts",
     "test": "node --test --test-timeout=20000 --disable-warning=ExperimentalWarning 'test/*.test.ts'",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "serve": "node --disable-warning=ExperimentalWarning scripts/serve.ts",
+    "update": "node --disable-warning=ExperimentalWarning scripts/update.ts",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.ts",
+    "reset-password": "node --disable-warning=ExperimentalWarning scripts/reset-password.ts",
+    "cloud": "node --disable-warning=ExperimentalWarning scripts/cloud.ts"
   },
   "dependencies": {
     "express": "^5.3.0",
@@ -22,6 +27,7 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
+    "@fontsource-variable/fraunces": "^6.0.2",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
@@ -30,6 +36,8 @@
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.4.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.6"
-  }
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
+  },
+  "version": "0.1.0"
 }

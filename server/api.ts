@@ -3,6 +3,7 @@ import { normalizeKey } from '../shared/music.ts';
 import { cleanSheet, type SetlistItem, type SongData } from '../shared/sheet.ts';
 import { userFor } from './auth.ts';
 import type { DB, User } from './db.ts';
+import { syncLibrary } from './sync.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -23,6 +24,12 @@ export function cleanSong(v: any): SongData {
   };
 }
 
+export function cleanName(v: unknown) {
+  const name = typeof v === 'string' ? v.trim().slice(0, 200) : '';
+  if (!name) throw new ApiError(400, 'Give the setlist a name.');
+  return name;
+}
+
 type Authed = Request & { user: User };
 
 export function apiRoutes(db: DB) {
@@ -36,6 +43,8 @@ export function apiRoutes(db: DB) {
   const uid = (req: Request) => (req as Authed).user.id;
   const found = <T,>(v: T | null): T => { if (!v) throw new ApiError(404, 'Not found.'); return v; };
 
+  router.post('/sync', (req, res) => { res.json(syncLibrary(db, uid(req), req.body)); });
+
   router.get('/songs', (req, res) => { res.json(db.songs([uid(req)], String(req.query.q ?? '').slice(0, 200))); });
   router.post('/songs', (req, res) => { res.json(db.addSong(uid(req), cleanSong(req.body))); });
   router.get('/songs/:id', (req, res) => { res.json(found(db.song(Number(req.params.id), uid(req)))); });
@@ -44,17 +53,12 @@ export function apiRoutes(db: DB) {
     db.updateSong(old.id, uid(req), cleanSong({ ...old, ...req.body }));
     res.json(db.song(old.id, uid(req)));
   });
-  router.delete('/songs/:id', (req, res) => { db.deleteSong(Number(req.params.id), uid(req)); res.json({}); });
+  router.delete('/songs/:id', (req, res) => { db.tx(() => db.deleteSong(Number(req.params.id), uid(req))); res.json({}); });
 
   const cleanItems = (v: unknown, userId: number): SetlistItem[] => {
     if (!Array.isArray(v) || v.length > 500) throw new ApiError(400, 'That setlist could not be read.');
     const own = new Set(db.songs([userId]).map((s) => s.id));
     return v.filter((i) => own.has(i?.songId)).map((i) => ({ songId: i.songId, key: normalizeKey(i.key) }));
-  };
-  const cleanName = (v: unknown) => {
-    const name = typeof v === 'string' ? v.trim().slice(0, 200) : '';
-    if (!name) throw new ApiError(400, 'Give the setlist a name.');
-    return name;
   };
   router.get('/setlists', (req, res) => { res.json(db.setlists(uid(req))); });
   router.post('/setlists', (req, res) => {

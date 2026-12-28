@@ -2,6 +2,9 @@ export class HttpError extends Error {
   status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
+/** The server could not be reached, or something in front of it says it is down. */
+export const isOffline = (e: unknown) => e instanceof HttpError && (e.status === 0 || e.status >= 502);
+
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {

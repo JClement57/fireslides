@@ -19,10 +19,10 @@ export type SongData = {
   tempo: string; notes: string;
   sheet: Sheet; original: string;
 };
-export type Song = SongData & { id: number; createdAt: number };
+export type Song = SongData & { id: number; uid: string; createdAt: number };
 export type SongSummary = { id: number; title: string; artist: string; key: string | null; createdAt: number; setlists: number; minor: boolean };
 export type SetlistItem = { songId: number; key: string | null };
-export type Setlist = { id: number; name: string; items: SetlistItem[]; updatedAt: number };
+export type Setlist = { id: number; uid: string; name: string; items: SetlistItem[]; updatedAt: number };
 
 export const emptyLine = (kind: LineKind = 'lyric'): Line => ({ kind, text: '', chords: [] });
 export const effectiveKey = (s: Pick<SongData, 'key' | 'playKey'>) => s.playKey ?? s.key;

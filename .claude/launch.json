@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "fireslides", "runtimeExecutable": "npm", "runtimeArgs": ["start"], "port": 3000 }
+    { "name": "fireslides", "runtimeExecutable": "npm", "runtimeArgs": ["start"], "port": 3000 },
+    { "name": "fireslides-dev", "runtimeExecutable": "env", "runtimeArgs": ["PORT=3001", "npm", "run", "dev"], "port": 3001 }
   ]
 }

@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isMinorKey, keyChoices, shiftKey, type Notation } from '../../shared/music.ts';
+import { COLOURS, paletteOf, PALETTES } from './palettes.ts';
 
 // ---- Messages ----
 const Toast = createContext<(text: string) => void>(() => {});
@@ -79,35 +80,74 @@ export function Choice<T extends string>({ value, options, onChange, label }: { 
   </span>;
 }
 
+export const Gear = () => <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+  <path d="M10.3 2h3.4l.5 2.9 1.9.8 2.4-1.7 2.4 2.4-1.7 2.4.8 1.9 2.9.5v3.4l-2.9.5-.8 1.9 1.7 2.4-2.4 2.4-2.4-1.7-1.9.8-.5 2.9h-3.4l-.5-2.9-1.9-.8-2.4 1.7-2.4-2.4 1.7-2.4-.8-1.9-2.9-.5v-3.4l2.9-.5.8-1.9-1.7-2.4 2.4-2.4 2.4 1.7 1.9-.8z" transform="translate(0 -.9)" /><circle cx="12" cy="12" r="3.2" />
+</svg>;
+
 // ---- This device's display settings ----
-export type Display = { size: number; theme: 'auto' | 'light' | 'dark'; notation: Notation | null };
-const DEFAULTS: Display = { size: 20, theme: 'auto', notation: null };
+/** Fonts that come with phones and computers, so there is nothing to download and they work offline. */
+const FONTS = {
+  sans: ['Sans serif', 'ui-sans-serif, system-ui, sans-serif'],
+  wide: ['Sans serif, wide', 'Verdana, "DejaVu Sans", sans-serif'],
+  condensed: ['Sans serif, condensed', '"Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif-condensed, sans-serif'],
+  serif: ['Serif', 'Georgia, "Noto Serif", serif'],
+  mono: ['Monospace', 'ui-monospace, Menlo, Consolas, "Roboto Mono", monospace'],
+} satisfies Record<string, [string, string]>;
+type Font = keyof typeof FONTS;
+const fontFamily = (f: Font) => (FONTS[f] ?? FONTS.sans)[1];
+export type Display = { size: number; font: Font; theme: 'auto' | 'light' | 'dark'; palette: string; notation: Notation | null };
+const DEFAULTS: Display = { size: 20, font: 'sans', theme: 'auto', palette: 'original', notation: null };
 export function readStore<T>(key: string, fallback: T): T {
   try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return fallback; }
 }
 export function writeStore(key: string, v: unknown) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage unavailable */ } }
 
+const darkDevice = matchMedia('(prefers-color-scheme: dark)');
+/** Whether this screen is light or dark right now. "Auto" follows the device. */
+function useMode(theme: Display['theme']): 'light' | 'dark' {
+  const [dark, setDark] = useState(darkDevice.matches);
+  useEffect(() => {
+    const look = () => setDark(darkDevice.matches);
+    look(); darkDevice.addEventListener('change', look);
+    return () => darkDevice.removeEventListener('change', look);
+  }, []);
+  return theme === 'auto' ? (dark ? 'dark' : 'light') : theme;
+}
+
 const DisplayCtx = createContext<[Display, (d: Partial<Display>) => void]>([DEFAULTS, () => {}]);
 export const useDisplay = () => useContext(DisplayCtx);
 export function DisplayProvider({ children }: { children: ReactNode }) {
   const [d, set] = useState(() => readStore('display', DEFAULTS));
-  useEffect(() => {
+  const mode = useMode(d.theme);
+  useLayoutEffect(() => {
     writeStore('display', d);
     if (d.theme === 'auto') delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = d.theme;
     document.documentElement.style.setProperty('--song-size', d.size + 'px');
-  }, [d]);
+    document.documentElement.style.setProperty('--song-font', fontFamily(d.font));
+    const colours = paletteOf(d.palette)[mode].split(' ');
+    COLOURS.forEach((name, i) => document.documentElement.style.setProperty('--' + name, colours[i]));
+  }, [d, mode]);
   return <DisplayCtx.Provider value={[d, (p) => set((x) => ({ ...x, ...p }))]}>{children}</DisplayCtx.Provider>;
 }
 export function DisplayControls() {
   const [d, set] = useDisplay();
+  const mode = useMode(d.theme);
   return <>
     <div className="setting"><span>Text size</span><span className="joined">
       <button aria-label="Smaller text" disabled={d.size <= 12} onClick={() => set({ size: d.size - 2 })}>A−</button>
       <output>{d.size}</output>
       <button aria-label="Larger text" disabled={d.size >= 48} onClick={() => set({ size: d.size + 2 })}>A+</button>
     </span></div>
+    <div className="setting"><span>Song font</span>
+      <select aria-label="Song font" value={d.font} style={{ fontFamily: fontFamily(d.font) }} onChange={(e) => set({ font: e.target.value as Font })}>
+        {Object.entries(FONTS).map(([id, [name, family]]) => <option key={id} value={id} style={{ fontFamily: family }}>{name}</option>)}
+      </select></div>
     <div className="setting"><span>Screen</span>
       <Choice label="Screen" value={d.theme} onChange={(theme) => set({ theme })} options={[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']]} /></div>
+    <div className="stack tight"><span>Colours</span><div className="palettes" role="group" aria-label="Colours">
+      {PALETTES.map((p) => <button key={p.id} type="button" aria-pressed={p === paletteOf(d.palette)} onClick={() => set({ palette: p.id })}>
+        <span className="swatch" aria-hidden="true">{[0, 2, 5].map((i) => <i key={i} style={{ background: p[mode].split(' ')[i] }} />)}</span>{p.name}</button>)}
+    </div></div>
   </>;
 }

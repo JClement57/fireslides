@@ -4,22 +4,30 @@ import { createApp } from '../server/app.ts';
 import { parseSheet } from '../shared/parse.ts';
 import type { EntrySong, RoomState } from '../shared/room.ts';
 
-export async function startApp() {
+export async function startApp(opts: Partial<Parameters<typeof createApp>[0]> = {}) {
   const clock = { offset: 0 };
-  const a = createApp({ dbPath: ':memory:', now: () => Date.now() + clock.offset });
+  // Runs the same tests against a server that is already up, such as Cloudflare's: TEST_URL=127.0.0.1:8787
+  if (process.env.TEST_URL) return { close() { for (const w of sockets) w.terminate(); }, clock, browser: browsers(process.env.TEST_URL) };
+  const a = createApp({ dbPath: ':memory:', ...opts, now: () => Date.now() + clock.offset });
   await new Promise<void>((r) => a.server.listen(0, '127.0.0.1', r));
   const base = `127.0.0.1:${(a.server.address() as AddressInfo).port}`;
+  return { ...a, clock, browser: browsers(base) };
+}
 
-  function browser() {
+const sockets = new Set<WebSocket>();
+export function browsers(base: string) {
+
+  return function browser(headers: Record<string, string> = {}) {
     let cookie = '';
     const call = async (method: string, path: string, body?: unknown) => {
-      const res = await fetch(`http://${base}/api${path}`, { method, headers: { cookie, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const res = await fetch(`http://${base}/api${path}`, { method, headers: { ...headers, cookie, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
       const set = res.headers.get('set-cookie');
       if (set) cookie = set.split(';')[0];
       return { status: res.status, data: await res.json() as any };
     };
     const room = async (code: string, name: string, role: string, token?: string) => {
       const ws = new WebSocket(`ws://${base}/ws`, { headers: { cookie } });
+      sockets.add(ws);
       const r = { ws, token: '', state: null as RoomState | null, songs: {} as Record<string, EntrySong>, notices: [] as string[], closed: '',
         raw: [] as string[], n: 0, replies: new Map<number, (m: any) => void>(),
         async act(type: string, a: object = {}): Promise<any> {
@@ -43,9 +51,8 @@ export async function startApp() {
       await settle();
       return r;
     };
-    return { call, room, signup: (n: string) => call('POST', '/signup', { email: `${n}@example.com`, name: n, password: 'test-pass-123' }) };
-  }
-  return { ...a, clock, browser };
+    return { call, room, signup: (n: string, extra = {}) => call('POST', '/signup', { ...extra, email: `${n}@example.com`, name: n, password: 'test-pass-123' }) };
+  };
 }
 export const settle = () => new Promise((r) => setTimeout(r, 40));
 export const song = (title: string, text = 'G    C    G\nHello there friend', extra = {}) => {

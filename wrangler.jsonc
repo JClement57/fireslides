@@ -1,0 +1,14 @@
+{
+  // Settings for running on Cloudflare. See docs/CLOUDFLARE.md.
+  "name": "fireslides",
+  "main": "server/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false,
+  "assets": { "directory": "dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/ws"] },
+  "durable_objects": { "bindings": [{ "name": "APP", "class_name": "App" }] },
+  // Never change or remove this: it is what keeps the database attached to the app.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["App"] }]
+}

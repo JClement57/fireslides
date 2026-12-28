@@ -49,6 +49,18 @@ One person can host one night and join as a musician or singer on another. Any a
 - Editing covers song details, lyrics, chords, section labels and section order.
 - An empty library points the user straight to pasting a first song.
 
+### Working offline and syncing
+
+- Once someone has signed in on a device, their library works there without a connection. They can open the app, paste a new song, and view, search, transpose, edit and delete songs.
+- Setlists work offline in the same way (assumed).
+- Songs added offline are saved on the device straight away. When a connection returns, anything not yet in the user's account is uploaded and stored online automatically.
+- Signing in on any device gives access to every song stored online in that account. Changes made on one device reach the others when they next connect.
+- Syncing never creates duplicates, even if the connection drops partway through, and a deleted song does not come back (assumed).
+- If the same song was changed on two devices before they synced, both versions are kept and the user is told. Nothing is silently overwritten (assumed).
+- The app shows when it is offline and which songs have not been uploaded yet (assumed).
+- Signing out removes the songs from that device. If some have not been uploaded, the user is warned first (assumed).
+- Creating an account, signing in for the first time on a device, and hosting or joining a room still need a connection.
+
 ## 5. Pasting a chord sheet
 
 The user pastes text, sees a preview of the interpreted result, fixes anything wrong, and saves.
@@ -149,6 +161,17 @@ Amazing grace, how sweet the sound
 - Late arrivals land on the current song.
 - An invalid code or ended room gives a clear message.
 
+### Connecting from any network
+
+- Anyone with the QR code, link or room code can connect to the host's room over any internet connection, including mobile data. They do not need to be on the host's Wi-Fi.
+- One QR code and link work for everyone, whichever network they are on. Nobody has to choose a connection type, change network settings or install anything.
+- The host does not have to change router or firewall settings each time they open a room.
+- Everything in a room works the same on any network: following along, adding songs, changing keys and reconnecting.
+- Switching networks during a room, such as from Wi-Fi to mobile data, is treated as a brief lost connection. The person rejoins automatically, in the same role.
+- Connections from outside the host's network are encrypted (assumed).
+- Being reachable from the internet must not expose anything new. Only people with the code can see a room, libraries stay private as described in this spec, and repeated guessing of room codes or passwords is limited (assumed).
+- If the app can currently be reached only on the host's own network, the host is told so when showing the QR code (assumed).
+
 ### What each role sees
 
 - **Musicians** see chords, lyrics, section labels, the key and the upcoming queue. Each can choose letters or numbers, capo and text size for their own screen without affecting others.
@@ -202,13 +225,21 @@ Amazing grace, how sweet the sound
 ## 10. Experience requirements
 
 - **Phone first** for rooms and reading. Library editing must also be comfortable on a tablet or laptop.
-- Readable at arm's length in a dim room: strong contrast, adjustable text size and a dark display option.
+- Readable at arm's length in a dim room: strong contrast, adjustable text size, a choice of fonts for songs (including sans serif, serif and monospace), a choice of colour palettes and a dark display option.
 - Chords are visually distinct from lyrics by more than colour alone.
 - Reading a song has minimal clutter, with controls out of the way but easy to reach.
 - Queue and current-song changes reach other devices within about two seconds on a normal connection.
 - A room works smoothly with at least 50 participants.
 - Core actions work with a keyboard and a screen reader.
 - Libraries are private outside the rooms their owners join.
+
+### Updates
+
+- Each release of the service is marked with a git tag, such as `v1.2.0`. The running service can be updated to a chosen tag.
+- Updating leaves accounts, songs, setlists and other user information unchanged, unless a feature in that release deliberately changes them. The release notes must say so when it does.
+- Data is backed up before every update. If an update fails, the previous version and its data can be restored (assumed).
+- People stay signed in, and songs waiting to upload from a device still sync after an update (assumed).
+- The app shows which version is running (assumed).
 
 ## 11. Iteration 1 acceptance checks
 
@@ -223,6 +254,11 @@ Amazing grace, how sweet the sound
 9. Have that second musician leave. The queued song is still readable, but the rest of their library is no longer offered.
 10. Turn off a participant's connection during a song. The song stays visible, and the device catches up on reconnecting.
 11. End the room and try the QR code again. It explains that the room has ended.
+12. With the host on Wi-Fi, scan the QR code from a phone using only mobile data. It joins, follows song changes within about two seconds, and rejoins by itself after switching to Wi-Fi.
+13. Turn off a device's connection, close and reopen the app, and paste a new song. It is saved and readable. Reconnect, and it uploads once without being asked.
+14. Sign in on a second device. All songs stored online are there, including the one from check 13.
+15. Edit the same song on two offline devices, then reconnect both. Neither edit is lost.
+16. Update the service from one tag to the next. Every account, song and setlist is unchanged, and a song still waiting to upload from an offline device syncs afterwards.
 
 ---
 

@@ -6,6 +6,7 @@ Chord sheets and lyrics for in-person worship nights. Keep your songs in one pla
 
 - **Song library:** paste a chord sheet written in letters or Nashville numbers, and the chords line up with the words. You can adjust any that land in the wrong place.
 - **Any key:** transpose a song, switch between letters and numbers, or show capo shapes.
+- **Works offline:** your songs are kept on each device you sign in on. Changes made without a connection upload by themselves later.
 - **Setlists:** put songs in order and choose a key for each.
 - **Live rooms:** people join by QR code or room code, without needing an account. Musicians see chords and words; singers see only words.
 - **Add songs live:** musicians in the room can add songs from their own library or anyone else's who is signed in and playing.
@@ -29,33 +30,38 @@ Open http://localhost:3000. Phones on the same Wi-Fi can scan a room's QR code; 
 | Command | What it does |
 |---|---|
 | `npm run dev` | Development server with live reload |
-| `npm test` | Chord, account and room tests |
+| `npm test` | Chord, account, syncing and room tests |
 | `npm run typecheck` | Type check |
+| `npm run update` | Install the newest tagged release, or a named one |
+| `npm run serve` | Run the installed release, with restarts and daily backups |
+| `npm run cloud` | Manage the copy on Cloudflare: deploy, update, back up, restore |
+| `npm run backup` | Copy the database to `data/backups` |
+| `npm run reset-password -- EMAIL` | Set a new password for someone |
 
-Settings are environment variables:
+To run it for other people:
+
+- **Free on Cloudflare**, with nothing to keep switched on: [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)
+- **On your own computer**, at your own domain: [docs/HOSTING.md](docs/HOSTING.md)
+
+Settings are environment variables. `npm run serve` also reads them from a `.env` file:
 
 | Setting | Default | Purpose |
 |---|---|---|
 | `PORT` | `3000` | Port to listen on |
 | `DB_PATH` | `data/app.db` | Database file. Back this up |
-| `PUBLIC_URL` | none | The public address, such as `https://songs.example.com`. Used in QR codes; set it when running behind an https proxy |
+| `PUBLIC_URL` | none | The public address, such as `https://songs.example.com`. Used in QR codes. With https, the app accepts connections only from the same computer, where the tunnel or proxy runs |
+| `INVITE_CODE` | none | If set, people need it to create an account |
+| `HOST` | see above | Network address to listen on |
 
-Browsers only allow keeping the screen awake over https (or localhost), so phones joining over plain Wi-Fi will dim as usual.
+Browsers only allow offline use and keeping the screen awake over https (or localhost), so phones using a plain Wi-Fi address have neither.
 
 ## How it is built
 
 - **Server:** Node running TypeScript directly, Express, `ws` for live rooms, Node's built-in SQLite. Run it as a single process, because live rooms are held in memory (and saved to the database, so a restart does not end them).
-- **Client:** React, built with Vite.
+- **Client:** React, built with Vite. `library.ts` keeps songs and setlists on the device (IndexedDB) and syncs them; `sw.js` keeps the app itself.
+- **Hosting:** `server/core.ts` is the whole app. `server/app.ts` runs it on Node, and `server/worker.ts` runs it on Cloudflare in one Durable Object that also holds the database.
+- **`scripts/`:** installing releases, running them, backups and password resets.
 - **`shared/`:** chord logic used by both. `music.ts` handles keys and conversion, `parse.ts` reads pasted text, `sheet.ts` holds the song format and edits.
-
-## Decisions
-
-- There is no online song search (Iteration 2). It was built and then removed: in December 2026 WorshipCommons was the only suitable source found that permits it. Ultimate Guitar's terms forbid it, and SongSelect's API takes no new partners.
-- Chords are stored exactly as entered and converted only for display, so transposing never degrades a song.
-- Each chord is anchored to a character in the lyric, not a screen column.
-- Singers' devices never receive chords; the server removes them.
-- A musician's library is available only while they are connected. If their phone drops off, their songs leave the picker until it reconnects. Songs already queued stay.
-- Accounts use email and password. There is no password reset or email verification yet.
 
 ## Songs and copyright
 
@@ -64,3 +70,5 @@ No songs are included. Most worship songs are copyrighted, so only add and share
 ## Licence
 
 [MIT](LICENSE)
+
+The app’s own font, [Fraunces](https://github.com/undercasetype/Fraunces), is included under the SIL Open Font License 1.1.

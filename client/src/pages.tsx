@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import type { Notation } from '../../shared/music.ts';
-import { allSymbols, effectiveKey, type Setlist, type SetlistItem, type Song, type SongData, type SongSummary } from '../../shared/sheet.ts';
+import { allSymbols, effectiveKey, type SongData } from '../../shared/sheet.ts';
+import type { SetlistData, Status } from '../../shared/sync.ts';
 import { api } from './api.ts';
+import * as library from './library.ts';
+import { useLibrary } from './library.ts';
+import { FullLogo } from './Logo.tsx';
 import { NewSong, SongEditor } from './SongEditor.tsx';
 import { CapoNote, CapoSelect, SongSheet, useCapo } from './SongSheet.tsx';
 import { Choice, Dialog, DisplayControls, KeySelect, KeyStepper, modeOf, useDisplay, useLoad, useToast } from './ui.tsx';
@@ -20,6 +24,7 @@ export function JoinForm() {
 
 export function Welcome() {
   return <main className="page narrow stack">
+    <FullLogo />
     <h1>Everyone on the same song, in the same key</h1>
     <p>Keep your chord sheets in one place, plan a night, and share it with a QR code. Musicians see chords. Singers see words.</p>
     <div className="row"><Link className="button primary" href="/login?new=1">Create an account</Link><Link className="button" href="/login">Sign in</Link></div>
@@ -34,7 +39,9 @@ export function Login({ onDone }: { onDone: () => Promise<void> }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const next = params.get('next') ?? '/';
+  const { data: status } = useLoad(() => api<Status>('GET', '/status'), []);
   return <main className="page narrow stack">
+    <Link href="/" className="logo-link"><FullLogo /></Link>
     <h1>{isNew ? 'Create an account' : 'Sign in'}</h1>
     <form className="stack" onSubmit={async (e) => {
       e.preventDefault(); setBusy(true); setError('');
@@ -48,6 +55,7 @@ export function Login({ onDone }: { onDone: () => Promise<void> }) {
       <label>Email<input name="email" type="email" required autoComplete="email" /></label>
       <label>Password<input name="password" type="password" required minLength={isNew ? 8 : undefined} autoComplete={isNew ? 'new-password' : 'current-password'} />
         {isNew && <small>At least 8 characters.</small>}</label>
+      {isNew && status?.inviteOnly && <label>Invite code<input name="invite" required autoComplete="off" autoCapitalize="none" /><small>Ask the person who runs this site.</small></label>}
       {error && <p className="error" role="alert">{error}</p>}
       <button className="primary" disabled={busy}>{isNew ? 'Create account' : 'Sign in'}</button>
     </form>
@@ -59,9 +67,10 @@ export function Library() {
   const [, go] = useLocation();
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<'title' | 'new'>('title');
-  const { data, error } = useLoad(() => api<SongSummary[]>('GET', '/songs?q=' + encodeURIComponent(q)), [q]);
-  const songs = data && (sort === 'new' ? data.toSorted((a, b) => b.createdAt - a.createdAt) : data);
-  if (songs && !songs.length && !q) return <main className="page narrow stack">
+  useLibrary();
+  const found = library.songs(q);
+  const songs = sort === 'new' ? found.toSorted((a, b) => b.createdAt - a.createdAt) : found;
+  if (!songs.length && !q) return <main className="page narrow stack">
     <h1>Add your first song</h1>
     <p>Copy a chord sheet from anywhere and paste it in. The chords will line up with the words, and you can play it in any key.</p>
     <Link className="button primary" href="/songs/new">Paste a chord sheet</Link>
@@ -72,9 +81,8 @@ export function Library() {
       <input className="grow" type="search" aria-label="Search songs" placeholder="Search title, artist or lyrics" value={q} onChange={(e) => setQ(e.target.value)} />
       <Choice label="Sort" value={sort} onChange={setSort} options={[['title', 'A–Z'], ['new', 'Newest']]} />
     </div>
-    {error && <p className="error" role="alert">{error}</p>}
-    <ul className="list">{songs?.map((s) => <li key={s.id}><Link href={`/songs/${s.id}`}><SongName s={s} /></Link></li>)}</ul>
-    {songs && !songs.length && <p className="muted">No songs match “{q}”.</p>}
+    <ul className="list">{songs.map((s) => <li key={s.uid}><Link href={`/songs/${s.uid}`}><SongName s={s} extra={s.pending ? 'Not uploaded yet' : ''} /></Link></li>)}</ul>
+    {!songs.length && <p className="muted">No songs match “{q}”.</p>}
   </main>;
 }
 export const SongName = ({ s, extra }: { s: { title: string; artist: string; key: string | null }; extra?: string }) =>
@@ -84,30 +92,33 @@ export const SongName = ({ s, extra }: { s: { title: string; artist: string; key
 export function NewSongPage() {
   const [, go] = useLocation();
   return <main className="page stack"><h1>Add a song</h1>
-    <NewSong onCancel={() => go('/')} onSave={async (s) => { const { id } = await api<Song>('POST', '/songs', s); go(`/songs/${id}`, { replace: true }); }} />
+    <NewSong onCancel={() => go('/')} onSave={async (s) => { const uid = await library.saveSong(null, s); go(`/songs/${uid}`, { replace: true }); }} />
   </main>;
 }
 export function EditSongPage({ id }: { id: string }) {
   const [, go] = useLocation();
-  const { data, error } = useLoad(() => api<Song>('GET', '/songs/' + id), [id]);
-  if (!data) return <Loading error={error} />;
+  const [data] = useState(() => library.song(id));
+  if (!data) return <Missing what="song" />;
   return <main className="page stack"><h1>Edit song</h1>
-    <SongEditor initial={data} onCancel={() => go(`/songs/${id}`)} onSave={async (s) => { await api('PUT', '/songs/' + id, s); go(`/songs/${id}`, { replace: true }); }} />
+    <SongEditor initial={data} onCancel={() => go(`/songs/${id}`)} onSave={async (s) => { await library.saveSong(data.uid, s, data.base); go(`/songs/${id}`, { replace: true }); }} />
   </main>;
 }
 export const Loading = ({ error }: { error?: string }) =>
   <main className="page"><p className={error ? 'error' : 'muted'} role={error ? 'alert' : undefined}>{error || 'Loading…'}</p></main>;
 
+const Missing = ({ what }: { what: string }) => <main className="page narrow stack"><h1>This {what} isn’t here</h1><p>It may have been deleted, or added on another device that hasn’t uploaded it yet.</p><Link href="/">Go to your songs</Link></main>;
+
 export function SongPage({ id }: { id: string }) {
   const [, go] = useLocation();
   const toast = useToast();
-  const { data: song, setData, error } = useLoad(() => api<Song>('GET', '/songs/' + id), [id]);
+  useLibrary();
+  const song = library.song(id);
   const [key, setKey] = useState<string | null>(null);
   const [notation, setNotation] = useState<Notation | null>(null);
   const [capo, setCapo] = useCapo(id);
   const [asking, setAsking] = useState(false);
   const [options, setOptions] = useState(false);
-  if (!song) return <Loading error={error} />;
+  if (!song) return <Missing what="song" />;
 
   const home = effectiveKey(song), showKey = key ?? home;
   const wanted = notation ?? song.playNotation ?? song.sheet.notation;
@@ -115,13 +126,12 @@ export function SongPage({ id }: { id: string }) {
   const hasChords = allSymbols(song.sheet).length > 0;
   const changed = showKey !== home || show !== (song.playNotation ?? song.sheet.notation);
   const save = async (p: Partial<SongData>, message: string) => {
-    try { setData(await api<Song>('PUT', '/songs/' + id, p)); toast(message); } catch (e) { toast((e as Error).message); }
+    try { await library.saveSong(song.uid, { ...song, ...p }); toast(message); } catch (e) { toast((e as Error).message); }
   };
   const remove = async () => {
-    const info = (await api<SongSummary[]>('GET', '/songs')).find((s) => s.id === song.id);
-    const n = info?.setlists ?? 0;
+    const n = library.setlistsUsing(song.uid);
     if (!confirm(`Delete “${song.title}”?${n ? ` It will also be removed from ${n} setlist${n > 1 ? 's' : ''}.` : ''} This cannot be undone.`)) return;
-    await api('DELETE', '/songs/' + id); go('/');
+    await library.remove(song.uid); go('/');
   };
   return <main className="page stack">
     <div className="row wrap"><div className="grow"><h1>{song.title}</h1><p className="muted">{[song.artist, song.tempo && `Tempo ${song.tempo}`].filter(Boolean).join(' · ')}</p></div>
@@ -135,6 +145,7 @@ export function SongPage({ id }: { id: string }) {
       {changed && <button onClick={() => save({ playKey: showKey === song.key ? null : showKey, playNotation: show === song.sheet.notation ? null : show }, 'Saved as this song’s default').then(() => { setKey(null); setNotation(null); })}>Save as default</button>}
     </div>}
     {show === 'letters' && capo > 0 && showKey && <CapoNote capo={capo} showKey={showKey} />}
+    {song.pending && <p className={song.problem ? 'error' : 'muted'}>{song.problem ? `This couldn’t be uploaded: ${song.problem}` : 'Saved on this device. Not uploaded yet.'}</p>}
     {song.notes && <p className="notes">{song.notes}</p>}
     <SongSheet sheet={song.sheet} sourceKey={song.key} showKey={showKey} notation={show} capo={capo} />
     {asking && <Dialog title="Which key?" onClose={() => setAsking(false)}>
@@ -143,7 +154,7 @@ export function SongPage({ id }: { id: string }) {
     </Dialog>}
     {options && <Dialog title="Song options" onClose={() => setOptions(false)}>
       <div className="stack"><DisplayControls />
-        <button onClick={async () => { const c = await api<Song>('POST', '/songs', { ...song, title: `${song.title} (copy)` }); setOptions(false); toast('Song duplicated'); go(`/songs/${c.id}`); }}>Duplicate song</button>
+        <button onClick={async () => { const uid = await library.saveSong(null, { ...song, title: `${song.title} (copy)` }); setOptions(false); toast('Song duplicated'); go(`/songs/${uid}`); }}>Duplicate song</button>
         <button className="danger" onClick={() => remove().catch((e) => toast(e.message))}>Delete song</button></div>
     </Dialog>}
   </main>;
@@ -152,21 +163,21 @@ export function SongPage({ id }: { id: string }) {
 export function useStartRoom() {
   const [, go] = useLocation();
   const toast = useToast();
-  return (setlistId?: number) => api<{ code: string }>('POST', '/rooms', { setlistId }).then((r) => go(`/room/${r.code}`), (e) => toast(e.message));
+  return (setlist?: string) => (setlist ? library.serverId(setlist) : Promise.resolve(undefined)).then((setlistId) => api<{ code: string }>('POST', '/rooms', { setlistId })).then((r) => go(`/room/${r.code}`), (e) => toast(e.message));
 }
 
 export function Setlists() {
   const [, go] = useLocation();
-  const { data, error } = useLoad(() => api<Setlist[]>('GET', '/setlists'), []);
+  useLibrary();
+  const data = library.setlists();
   const [name, setName] = useState('');
   const toast = useToast();
   return <main className="page stack"><h1>Setlists</h1>
-    <form className="row" onSubmit={(e) => { e.preventDefault(); api<Setlist>('POST', '/setlists', { name }).then((l) => go(`/setlists/${l.id}`), (x) => toast(x.message)); }}>
+    <form className="row" onSubmit={(e) => { e.preventDefault(); library.saveSetlist(null, { name, items: [] }).then((uid) => go(`/setlists/${uid}`), (x) => toast(x.message)); }}>
       <input className="grow" aria-label="New setlist name" placeholder="New setlist, such as Friday night" value={name} onChange={(e) => setName(e.target.value)} />
       <button className="primary" disabled={!name.trim()}>Create</button></form>
-    {error && <p className="error" role="alert">{error}</p>}
-    <ul className="list">{data?.map((l) => <li key={l.id}><Link href={`/setlists/${l.id}`}><span className="song-name"><strong className="grow">{l.name}</strong><small>{l.items.length} song{l.items.length === 1 ? '' : 's'}</small></span></Link></li>)}</ul>
-    {data && !data.length && <p className="muted">Name your first setlist above, then add songs to it.</p>}
+    <ul className="list">{data.map((l) => <li key={l.uid}><Link href={`/setlists/${l.uid}`}><span className="song-name"><strong className="grow">{l.name}</strong><small>{l.items.length} song{l.items.length === 1 ? '' : 's'}</small></span></Link></li>)}</ul>
+    {!data.length && <p className="muted">Name your first setlist above, then add songs to it.</p>}
   </main>;
 }
 
@@ -174,29 +185,26 @@ export function SetlistPage({ id }: { id: string }) {
   const [, go] = useLocation();
   const toast = useToast();
   const start = useStartRoom();
-  const { data: list, setData, error, reload } = useLoad(() => api<Setlist>('GET', '/setlists/' + id), [id]);
-  const { data: songs } = useLoad(() => api<SongSummary[]>('GET', '/songs'), []);
+  useLibrary();
+  const list = library.setlist(id), songs = library.songs();
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState('');
   const [name, setName] = useState<string | null>(null);
   useEffect(() => setName(null), [list?.name]);
-  if (!list || !songs) return <Loading error={error} />;
-  const update = (p: Partial<Setlist>) => {
-    setData({ ...list, ...p });
-    api('PUT', '/setlists/' + id, p).catch((e) => { toast(e.message); reload(); });
-  };
-  const items = (fn: (i: SetlistItem[]) => SetlistItem[]) => update({ items: fn(list.items) });
+  if (!list) return <Missing what="setlist" />;
+  const update = (p: Partial<SetlistData>) => { library.saveSetlist(list.uid, { ...list, ...p }).catch((e) => toast(e.message)); };
+  const items = (fn: (i: SetlistData['items']) => SetlistData['items']) => update({ items: fn(list.items) });
   const rename = () => { if (name?.trim() && name !== list.name) update({ name: name.trim() }); else setName(null); };
   const match = songs.filter((s) => `${s.title} ${s.artist}`.toLowerCase().includes(q.toLowerCase()));
   return <main className="page stack">
     <input className="title-input" aria-label="Setlist name" value={name ?? list.name} maxLength={200} onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
-    <div className="row wrap"><button className="primary" onClick={() => start(list.id)}>Open a room</button><button onClick={() => setAdding(true)}>Add songs</button><span className="grow" />
-      <button className="quiet" onClick={() => api<Setlist>('POST', '/setlists', { name: `${list.name} (copy)`, items: list.items }).then((l) => { toast('Setlist duplicated'); go(`/setlists/${l.id}`); }, (e) => toast(e.message))}>Duplicate</button>
-      <button className="quiet danger" onClick={() => confirm(`Delete the setlist “${list.name}”? Its songs stay in your library.`) && api('DELETE', '/setlists/' + id).then(() => go('/setlists'), (e) => toast(e.message))}>Delete</button></div>
+    <div className="row wrap"><button className="primary" onClick={() => start(list.uid)}>Open a room</button><button onClick={() => setAdding(true)}>Add songs</button><span className="grow" />
+      <button className="quiet" onClick={() => library.saveSetlist(null, { name: `${list.name} (copy)`, items: list.items }).then((uid) => { toast('Setlist duplicated'); go(`/setlists/${uid}`); }, (e) => toast(e.message))}>Duplicate</button>
+      <button className="quiet danger" onClick={() => confirm(`Delete the setlist “${list.name}”? Its songs stay in your library.`) && library.remove(list.uid).then(() => go('/setlists'), (e) => toast(e.message))}>Delete</button></div>
     <ol className="list numbered">{list.items.map((it, i) => {
-      const s = songs.find((x) => x.id === it.songId);
+      const s = songs.find((x) => x.uid === it.song);
       if (!s) return null;
-      return <li key={i} className="row wrap"><Link className="grow" href={`/songs/${s.id}`}><strong>{s.title}</strong> <small>{s.artist}</small></Link>
+      return <li key={i} className="row wrap"><Link className="grow" href={`/songs/${s.uid}`}><strong>{s.title}</strong> <small>{s.artist}</small></Link>
         <KeySelect label={`Key for ${s.title}`} value={it.key ?? s.key} mode={!s.key ? 'both' : s.minor ? 'minor' : 'major'} onChange={(key) => items((x) => x.with(i, { ...it, key }))} />
         <span className="joined"><button aria-label={`Move ${s.title} up`} disabled={i === 0} onClick={() => items((x) => x.with(i, x[i - 1]).with(i - 1, it))}>↑</button>
           <button aria-label={`Move ${s.title} down`} disabled={i === list.items.length - 1} onClick={() => items((x) => x.with(i, x[i + 1]).with(i + 1, it))}>↓</button>
@@ -205,7 +213,7 @@ export function SetlistPage({ id }: { id: string }) {
     {!list.items.length && <p className="muted">No songs yet. Add some from your library.</p>}
     {adding && <Dialog title="Add songs" onClose={() => setAdding(false)}>
       <input type="search" aria-label="Search songs" placeholder="Search title or artist" value={q} onChange={(e) => setQ(e.target.value)} />
-      <ul className="list">{match.map((s) => <li key={s.id}><button className="list-button" onClick={() => { items((x) => [...x, { songId: s.id, key: null }]); toast(`Added “${s.title}”`); }}><SongName s={s} /></button></li>)}</ul>
+      <ul className="list">{match.map((s) => <li key={s.uid}><button className="list-button" onClick={() => { items((x) => [...x, { song: s.uid, key: null }]); toast(`Added “${s.title}”`); }}><SongName s={s} /></button></li>)}</ul>
       {!match.length && <p className="muted">{songs.length ? 'No songs match.' : 'Your library is empty.'}</p>}
     </Dialog>}
   </main>;

@@ -6,9 +6,11 @@ import type { EntrySong, LibrarySong, QueueEntry, Role, RoomInfo } from '../../s
 import { allSymbols, type Setlist, type Song } from '../../shared/sheet.ts';
 import { api, HttpError } from './api.ts';
 import { JoinForm, Loading, SongName, type Me } from './pages.tsx';
+import { sync } from './library.ts';
+import { FullLogo } from './Logo.tsx';
 import { NewSong } from './SongEditor.tsx';
 import { CapoNote, CapoSelect, SongSheet, useCapo } from './SongSheet.tsx';
-import { Choice, Dialog, DisplayControls, KeySelect, KeyStepper, modeOf, useDisplay, useLoad, useToast } from './ui.tsx';
+import { Choice, Dialog, DisplayControls, Gear, KeySelect, KeyStepper, modeOf, useDisplay, useLoad, useToast } from './ui.tsx';
 import { savedToken, useRoom, useWakeLock, type JoinAs } from './useRoom.ts';
 
 export function RoomPage({ code: raw, me }: { code: string; me: Me }) {
@@ -35,7 +37,7 @@ function Ended({ info }: { info: RoomInfo }) {
   const [busy, setBusy] = useState(false);
   return <main className="page narrow stack"><h1>This room has ended</h1><p>“{info.name}” with {info.host} is over, so its code no longer works.</p>
     {info.isHost ? <><p>You can keep tonight’s songs as a setlist. Songs from other people’s libraries will be copied into yours.</p>
-      <button className="primary" disabled={busy} onClick={() => { setBusy(true); api<Setlist>('POST', `/rooms/${info.code}/setlist`).then((l) => { toast('Saved as a setlist'); go(`/setlists/${l.id}`); }, (e) => { toast(e.message); setBusy(false); }); }}>Save as a setlist</button></>
+      <button className="primary" disabled={busy} onClick={() => { setBusy(true); api<Setlist>('POST', `/rooms/${info.code}/setlist`).then(async (l) => { await sync(); toast('Saved as a setlist'); go(`/setlists/${l.uid}`); }, (e) => { toast(e.message); setBusy(false); }); }}>Save as a setlist</button></>
       : <p>Ask the host for a new code if you’re still singing.</p>}
     <Link href="/">Go to the home page</Link></main>;
 }
@@ -44,7 +46,7 @@ function Join({ info, me, onJoin }: { info: RoomInfo; me: Me; onJoin: (a: JoinAs
   const [name, setName] = useState(me?.name ?? '');
   const [error, setError] = useState('');
   const join = (role: Role) => { if (name.trim()) onJoin({ name: name.trim(), role }); else { setError('Enter your name first.'); document.getElementById('join-name')?.focus(); } };
-  return <main className="page narrow stack"><p className="muted">You’re joining</p><h1>{info.name}</h1><p>Led by {info.host}</p>
+  return <main className="page narrow stack"><FullLogo /><p className="muted">You’re joining</p><h1>{info.name}</h1><p>Led by {info.host}</p>
     <label>Your name<input id="join-name" autoComplete="given-name" maxLength={40} value={name} onChange={(e) => { setName(e.target.value); setError(''); }} /></label>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="roles"><button className="role" onClick={() => join('singer')}><strong>Singer</strong><span>Just the words</span></button>
@@ -88,7 +90,7 @@ function Live({ info, as }: { info: RoomInfo; as: JoinAs }) {
 
   return <div className="room">
     <header className="room-bar row"><button className="quiet grow room-name" onClick={() => setPanel('invite')}><strong>{state.name}</strong><small>Room {state.code}</small></button>
-      <button onClick={() => setPanel('invite')}>Invite</button><button aria-label={`People, ${state.people.length}`} onClick={() => setPanel('people')}>👥 {state.people.length}</button><button aria-label="Display settings" onClick={() => setPanel('display')}>Aa</button></header>
+      <button onClick={() => setPanel('invite')}>Invite</button><button aria-label={`People, ${state.people.length}`} onClick={() => setPanel('people')}>👥 {state.people.length}</button><button aria-label="Options" onClick={() => setPanel('display')}><Gear /></button></header>
     {!online && <p className="offline" role="status">Connection lost. This song stays here while we reconnect…</p>}
     <main className="page stack">
       {!entry && <div className="stack"><h1>No songs yet</h1><p>{canAdd ? 'Add the first song to get started.' : 'The first song will appear here.'}</p>{me.isHost && <p>Show the invite code so people can join.</p>}</div>}
@@ -125,13 +127,13 @@ function Live({ info, as }: { info: RoomInfo; as: JoinAs }) {
           {canLead && q.id !== state.currentId && <button onClick={() => { lead(i); setPanel(null); }}>Make current</button>}
           {canLead && <><button aria-label={`Move ${q.title} up`} disabled={i === 0} onClick={() => run('move', { id: q.id, to: i - 1 })}>↑</button><button aria-label={`Move ${q.title} down`} disabled={i === queue.length - 1} onClick={() => run('move', { id: q.id, to: i + 1 })}>↓</button></>}
           {(me.isHost || (musician && q.mine)) && <button aria-label={`Remove ${q.title}`} onClick={() => run('remove', { id: q.id })}>Remove</button>}
-          {state.signedIn && !(me.isHost && q.addedBy === me.name) && <button aria-label={`Save ${q.title} to my library`} onClick={() => act('copy', { id: q.id }).then(() => toast('Saved to your library'), () => {})}>Save a copy</button>}
+          {state.signedIn && !(me.isHost && q.addedBy === me.name) && <button aria-label={`Save ${q.title} to my library`} onClick={() => act('copy', { id: q.id }).then(() => { void sync(); toast('Saved to your library'); }, () => {})}>Save a copy</button>}
         </div></li>)}</ol>
       {!queue.length && <p className="muted">Nothing here yet.</p>}
     </Dialog>}
     {panel === 'add' && <AddSong act={act} signedIn={state.signedIn} onClose={() => setPanel(null)} />}
     {panel === 'invite' && <Invite info={info} onClose={() => setPanel(null)} />}
-    {panel === 'display' && <Dialog title="My display" onClose={() => setPanel(null)}><div className="stack">
+    {panel === 'display' && <Dialog title="Options" onClose={() => setPanel(null)}><div className="stack">
       <div className="setting"><span>I’m a</span><Choice label="Role" value={me.role} options={[['singer', 'Singer'], ['musician', 'Musician']]} onChange={(role) => run('role', { role })} /></div>
       <DisplayControls /><p className="muted">These only change your own screen.</p>
       {state.signedIn && !me.isHost && <p className="muted">{musician ? 'While you’re here as a musician, others can add songs from your library.' : 'Switching to musician lets others add songs from your library.'}</p>}
@@ -152,9 +154,12 @@ function Invite({ info, onClose }: { info: RoomInfo; onClose: () => void }) {
   return <Dialog title="Scan to join" onClose={onClose}><div className="invite">
     {img && <img src={img} alt={`QR code for ${info.joinUrl}`} />}
     <p>Or enter this code:</p><p className="code">{info.code}</p><p className="link">{info.joinUrl}</p>
+    {LOCAL.test(info.joinUrl) && <p className="muted">This code only works for people on the same Wi-Fi as you.</p>}
     {navigator.clipboard && <button onClick={() => navigator.clipboard.writeText(info.joinUrl).then(() => toast('Link copied'), () => toast('Could not copy the link'))}>Copy link</button>}
   </div></Dialog>;
 }
+
+const LOCAL = /^https?:\/\/(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 
 function AddSong({ act, signedIn, onClose }: { act: Act; signedIn: boolean; onClose: () => void }) {
   const toast = useToast();
@@ -174,6 +179,7 @@ function AddSong({ act, signedIn, onClose }: { act: Act; signedIn: boolean; onCl
   if (pasting) return <Dialog wide title="Paste a new song" onClose={() => { if (confirm('Close without saving this song?')) setPasting(false); }}>
     <NewSong onCancel={() => setPasting(false)} onSave={async (s) => {
       const saved = await api<Song>('POST', '/songs', s);
+      void sync();
       const list = await act('library', { q: saved.title }) as LibrarySong[];
       const mine = list.find((x) => x.id === saved.id);
       setPasting(false); reload();
